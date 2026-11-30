@@ -4,6 +4,7 @@ import { postcardEdition, writingWeeks } from '../../../shared/monuments.js';
 import { localWritingDay } from '../../../shared/living-book.js';
 import { browserVault, WebVault, WebVaultError, announceBrowserLock, forgetWebPage } from './web-vault.js';
 import type { EntryData } from './api.js';
+import { journalBody, pageTextLimit, validJournalContent } from './journal-content.js';
 import { canSettle, isSettlement, morning, nextMorning, population } from '../../../shared/river.js';
 
 import { settleCity } from './town/citizens.js';
@@ -64,13 +65,23 @@ export async function webRequest(path: string, method = 'GET', value?: unknown, 
     return { entries: result.selected, nextCursor: result.nextCursor };
   }
   if (path === '/entries' && method === 'POST') {
-    if (!body || typeof body.body !== 'string' || !body.body.trim() || body.body.length > 500 || typeof body.entry_id !== 'string' || !/^[a-f0-9]{32}$/.test(body.entry_id) || !Number.isSafeInteger(body.solidified_at) || (body.solidified_at as number) < 0 || (body.solidified_at as number) > timestamp + 300) throw new WebVaultError('BAD_THOUGHT', 'Use up to 500 characters for a thought.');
+    const richContent = body?.richContent;
+    if (richContent !== undefined && (body.city !== true || !validJournalContent(richContent) || body.body !== journalBody(richContent.doc))) {
+      throw new WebVaultError('BAD_PAGE', 'Check the formatting and photos on this page.');
+    }
+    if (!body || typeof body.body !== 'string' || (!body.body.trim() && !richContent) || body.body.length > pageTextLimit || typeof body.entry_id !== 'string' || !/^[a-f0-9]{32}$/.test(body.entry_id) || !Number.isSafeInteger(body.solidified_at) || (body.solidified_at as number) < 0 || (body.solidified_at as number) > timestamp + 300) throw new WebVaultError('BAD_THOUGHT', 'Use up to 500 characters for a thought.');
     const owner = (await vault.status()).owner!;
     return vault.update(journal => {
       if(journal.forgotten?.some(a=>a.id===body.entry_id))throw new WebVaultError('ENTRY_CONFLICT','This page has already been forgotten.');
       const existing = journal.entries.find(e => e.id === body.entry_id);
-      if (existing) { if (existing.body !== body.body) throw new WebVaultError('ENTRY_CONFLICT', 'This thought ID already belongs to a different thought.'); return { entry: existing, created:false }; }
+      if (existing) {
+        if (existing.body !== body.body || JSON.stringify(existing.richContent) !== JSON.stringify(richContent)) {
+          throw new WebVaultError('ENTRY_CONFLICT', 'This thought ID already belongs to a different thought.');
+        }
+        return { entry: existing, created:false };
+      }
       const entry: EntryData = { id: body.entry_id as string, riverEdition: currentRiverEdition, user_id: owner, body: body.body as string, created_at: timestamp, writingDay:localWritingDay(new Date(timestamp*1000)), solidified_at: body.solidified_at as number, kept_at: null };
+      if (richContent) entry.richContent = richContent;
       if(body.settlement !== undefined){
         if(!isSettlement(body.settlement) || !canSettle(population(journal.entries),body.settlement)) throw new WebVaultError('SITE_TAKEN','Choose a site with room for this trade.');
         entry.settlement = {site:body.settlement.site,trade:body.settlement.trade};
@@ -79,6 +90,9 @@ export async function webRequest(path: string, method = 'GET', value?: unknown, 
       if(body.city !== true)attachPresence(journal.entries, entry);
       journal.entries.push(entry);
       if(journal.census)journal.census=settleCity(journal.entries,journal.forgotten??[],journal.census,timestamp);
+      if (richContent?.photos.length && vault.pairing && !vault.fitsSync({ ...journal, revision: journal.revision + 1 })) {
+        throw new WebVaultError('PHOTO_SYNC_LIMIT', 'Your synced journal is full. Remove a photo from this draft and try again.');
+      }
       return { entry, created:true };
     });
   }

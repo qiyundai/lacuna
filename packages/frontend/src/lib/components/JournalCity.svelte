@@ -10,7 +10,11 @@
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import Masthead from './Masthead.svelte';
   import ValleyLoading from './ValleyLoading.svelte';
+  import type JournalComposer from './JournalComposer.svelte';
+  import JournalPage from './JournalPage.svelte';
   import { api, type EntryData } from '$lib/api.js';
+  import { journalBody, type JournalContent } from '$lib/journal-content.js';
+  import { WebVaultError } from '$lib/web-vault.js';
   import { sessionVersion } from '$lib/session-version.js';
   import { prependEntry } from '$lib/stores/entries.svelte.js';
   import { resetJournalData } from '$lib/stores/session.svelte.js';
@@ -30,7 +34,11 @@
   import { lifeStories } from '$lib/town/life-stories.js';
   import { emptyCensus, housedResidents, citizenLife, type Census } from '$lib/town/citizens.js';
   let census=$state.raw<Census>(emptyCensus()), now=$state(Math.floor(Date.now()/1000)), query=$state('');
-  let {guest=false,readOnly=false,exampleHomes=residentHomes,lightBudget,afterglow=false,fixedHour,weatherPreview,onExit,navigation,draft=$bindable(''),draftId=$bindable(''),busy=$bindable(false)}:{guest?:boolean;readOnly?:boolean;exampleHomes?:typeof residentHomes;lightBudget?:LightBudget;afterglow?:boolean;fixedHour?:number;weatherPreview?:WeatherPreview;onExit?:()=>void;navigation?:Snippet;draft?:string;draftId?:string;busy?:boolean}=$props();
+  let {guest=false,readOnly=false,exampleHomes=residentHomes,lightBudget,afterglow=false,fixedHour,weatherPreview,onExit,navigation,draft=$bindable(),draftId=$bindable(''),busy=$bindable(false)}:{guest?:boolean;readOnly?:boolean;exampleHomes?:typeof residentHomes;lightBudget?:LightBudget;afterglow?:boolean;fixedHour?:number;weatherPreview?:WeatherPreview;onExit?:()=>void;navigation?:Snippet;draft?:JournalContent;draftId?:string;busy?:boolean}=$props();
+  const draftBody = $derived(draft ? journalBody(draft.doc) : '');
+  const hasDraft = $derived(!!draftBody || !!draft?.photos.length);
+  let Composer = $state<typeof JournalComposer>();
+  let composerLoad: Promise<typeof JournalComposer> | undefined;
   let canvas:HTMLCanvasElement,dialog:HTMLDialogElement;
   let postcard=$state<MonumentPostcard>();
   let postcardRead=$state(0), postcardOpen=$state(false);
@@ -106,6 +114,16 @@
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'long'});
   const opening=$derived((!ready||!scene)&&!error&&!graphicsError);
   const statusLine=$derived(error||(graphicsError?'City view unavailable. Your journal is open.':notice||(!entries.length&&ready?(forgotten.length?'No pages left to read.':'Your first page begins the city.'):'')));
+  function loadComposer() {
+    return composerLoad ??= import('./JournalComposer.svelte').then(({ default: component }) => {
+      Composer = component;
+      return component;
+    }).catch(cause => {
+      composerLoad = undefined;
+      throw cause;
+    });
+  }
+  $effect(() => { if (ready && !readOnly && (scene || graphicsError)) void loadComposer().catch(() => {}); });
   const date=new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric'});
   let readRequest=0;
   async function read(){
@@ -196,6 +214,7 @@
       const notes=resident.life.notes;
       recipeNote=notes[new Date().getDay()%notes.length]!;
     }
+    pageOpen=true;
     await tick();if(!alive || revision!==dialogRevision)return;
     if(!dialog.open)dialog.showModal();
     if(turn && !matchMedia('(prefers-reduced-motion: reduce)').matches){
@@ -204,9 +223,14 @@
         {opacity:1,transform:'none'}
       ],{duration:180,easing:'ease-out'});
     }
-    pageOpen=true;
     dialog.scrollTop=0;
-    dialog.querySelector<HTMLElement>(which==='directory'?'input[type=search]':which==='write'?'textarea':which==='forget'?'[data-keep-page]':'#journal-heading')?.focus({preventScroll:true});
+    if (which === 'write' && !Composer) {
+      dialog.querySelector<HTMLElement>('#journal-heading')?.focus({ preventScroll: true });
+      try { await loadComposer(); await tick(); }
+      catch { if (alive && revision === dialogRevision) error = 'Could not open the editor. Close the page and try again.'; }
+      if (!alive || revision !== dialogRevision || !dialog.open) return;
+    }
+    dialog.querySelector<HTMLElement>(which==='directory'?'input[type=search]':which==='write'?'#journal-prose-editor':which==='forget'?'[data-keep-page]':'#journal-heading')?.focus({preventScroll:true});
   }
   function readPage(id:string,direction=1){
     if(busy)return;
@@ -229,23 +253,28 @@
     finally{if(alive)busy=false;}
   }
   async function save(){
-    const body=draft.trim();if(!body||busy||closing||!ready)return;
+    const richContent = draft, body = draftBody;
+    if(!richContent||!hasDraft||busy||closing||!ready)return;
     draftId ||= crypto.randomUUID().replaceAll('-','');
     const version=sessionVersion.value;busy=true;error='';
     try{
       const now=Math.floor(Date.now()/1000);
-      const {entry,created}=guest?{created:true,entry:{id:draftId,riverEdition:currentRiverEdition,body,user_id:'guest',created_at:now,solidified_at:now,kept_at:null}}:await api.city.write(body,now,draftId);
+      const {entry,created}=guest?{created:true,entry:{id:draftId,riverEdition:currentRiverEdition,body,richContent,user_id:'guest',created_at:now,solidified_at:now,kept_at:null}}:await api.city.write(body,now,draftId,richContent);
       if(!alive||version!==sessionVersion.value)return;
       if(!guest)prependEntry(entry);
       await dismiss();
       if(!alive||version!==sessionVersion.value)return;
       savedPage=created && !entries.some(page=>page.id===entry.id)?entry.id:undefined;
-      entries=[...entries.filter(e=>e.id!==entry.id),entry];draft='';draftId='';
+      entries=[...entries.filter(e=>e.id!==entry.id),entry];draft=undefined;draftId='';
       if(!guest)await read();
       await tick();
       const home=plan.addresses.get(entry.id);
       notice=home?'Page saved at '+siteName(home.kind).replace(/^The /,'the ')+'.':'Page saved.';
-    }catch{if(alive)error='Your writing is still here. Try saving again.';}
+    }catch(cause){
+      if(alive && version===sessionVersion.value)error=cause instanceof WebVaultError
+        ? cause.message
+        : 'Your draft is still here. Try saving again.';
+    }
     finally{if(alive)busy=false;}
   }
 </script>
@@ -299,12 +328,12 @@
       <div class="actions">
         {#if graphicsError}<IconAction icon="retry" label="Retry city" onclick={graphics}/>{/if}
         {#if !ready&&error}<IconAction icon="retry" label="Retry journal" onclick={read}/>{/if}
-        {#if !readOnly}<IconAction tone="raised" icon="write" label={draft?'Return to draft':'Write a page'} disabled={!ready||busy} onclick={()=>open('write')}/>{/if}
+        {#if !readOnly}<IconAction tone="raised" icon="write" label={hasDraft?'Return to draft':'Write a page'} disabled={!ready||busy} onclick={()=>open('write')}/>{/if}
       </div>
     </div>
   {/if}
   {#if ready && edition}<MonumentPostcard bind:this={postcard} {weeks} canVisit={!!scene} onopen={value=>postcardOpen=value} onread={markPostcardRead} onvisit={id=>scene?.visitMonument(id)}/>{/if}
-  <dialog bind:this={dialog} class:closing class:browsing={panel==='pages'||panel==='read'} aria-labelledby="journal-heading" oncancel={e=>{e.preventDefault();if(!busy)void dismiss();}}
+  <dialog bind:this={dialog} class:closing class:writing={panel==='write'} class:browsing={panel==='pages'||panel==='read'} aria-labelledby="journal-heading" oncancel={e=>{e.preventDefault();if(!busy)void dismiss();}}
     onclose={restoreFocus}>
     <div class="folio" class:directory-sheet={panel==='directory'} class:reading={panel==='read'||panel==='forget'||panel==='resident'}>
       {#if panel!=='directory'}
@@ -371,16 +400,15 @@
         {:else if panel==='write'}
           <h2 id="journal-heading" tabindex="-1">A new page</h2>
           <time datetime={writingDate.toISOString()}>{weekday.format(writingDate)}, {fullDate.format(writingDate)}</time>
-          <form onsubmit={event=>{event.preventDefault();void save();}}>
-            <label class="visually-hidden" for="entry">Your journal entry</label>
-            <textarea spellcheck="false" {...{autocorrect:'off'}} writingsuggestions="false" autocomplete="off" id="entry" rows="5" maxlength="500" required placeholder="What would you like to remember?" bind:value={draft}
-              oninput={()=>draftId=''} onkeydown={e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&!e.isComposing){e.preventDefault();void save();}}}></textarea>
-            <div class="leaf-foot"><span class="count" aria-label={draft.length+' of 500 characters'}>{draft.length} / 500</span>
-              <button disabled={busy||!ready||!draft.trim()} class="atlas-primary">{busy?'Saving…':'Save page'}</button></div>
-          </form>
+          {#if pageOpen}
+            {#if Composer}
+              <Composer {draft} {busy} disabled={!ready || closing} saveError={error} onSave={save}
+                onDraftChange={content => { draft=content;draftId='';error=''; }}/>
+            {:else if !error}<p class="note" role="status">Opening editor…</p>{/if}
+          {/if}
         {:else if panel==='forget' && openedPage}
           <h2 id="journal-heading">Forget this page?</h2>
-          <p>This removes the words from your active journal. {neighbors.length>1?'The other pages at this address will stay.':'The building will stay, and its lights will go out.'}</p>
+          <p>This removes the page and its photos from your active journal. {neighbors.length>1?'The other pages at this address will stay.':'The building will stay, and its lights will go out.'}</p>
           {#if !guest}<p class="note">Related readings will disappear. Earlier backups and exports can still contain the page.</p>{/if}
           <div class="leaf-foot">
             <button class="atlas-link" data-keep-page disabled={busy} onclick={()=>open('read')}>Keep this page</button>
@@ -390,7 +418,7 @@
           <div class="page-copy">
             <h2 id="journal-heading" tabindex="-1">{weekday.format(openedPage.created_at*1000)}</h2>
             <time datetime={new Date(openedPage.created_at*1000).toISOString()}>{fullDate.format(openedPage.created_at*1000)}</time>
-            <p class="entry-body">{openedPage.body}</p>
+            {#if pageOpen}<div class="entry-body"><JournalPage entry={openedPage}/></div>{/if}
           </div>
           <div class="leaf-foot">
             {#if neighbors.length>1}
@@ -411,7 +439,7 @@
                 <article>
                   <button class="index-entry" onclick={()=>readPage(page.id)}>
                     <time datetime={new Date(page.created_at*1000).toISOString()}>{date.format(page.created_at*1000)}</time>
-                    <span>{page.body}</span>
+                    <span>{page.body || 'Photo page'}</span>
                   </button>
                   {#if scene && plan.addresses.has(page.id)}<button class="atlas-link subtle visit-site" onclick={()=>{void dismiss();scene?.visit('Page',page.id);}}>Visit in city ↗</button>{/if}
                 </article>
@@ -420,7 +448,7 @@
           </div>
         {/if}
         {#if guest && !readOnly}<p class="note">{panel==='read'?'Example journal. ':''}Changes last for this visit.</p>{/if}
-        {#if error}<p role="alert">{error}</p>{/if}
+        {#if error && (panel !== 'write' || !Composer)}<p role="alert">{error}</p>{/if}
       </div>
     </div>
   </dialog>
@@ -456,6 +484,7 @@
   /* The journal: a two-leaf book on paper */
   dialog{position:fixed;inset:0;margin:auto;width:min(50rem,calc(100% - 2rem));max-height:88dvh;padding:0;border:0;border-radius:var(--radius-s);color:var(--ink);background:var(--paper);overflow:auto;overscroll-behavior:contain;box-shadow:var(--shadow-sheet)}
   dialog.browsing{height:min(36rem,88dvh)}
+  dialog.writing{scroll-padding-block-end:4.5rem}
   .browsing .folio{min-height:100%}
   dialog::backdrop{background:var(--scene-backdrop)}
   .folio{display:grid;grid-template-columns:minmax(10rem,.52fr) minmax(0,1fr);min-height:26rem}
@@ -493,10 +522,7 @@
   .resident-search{position:relative}
   .resident-search span{position:absolute;inset-inline-start:0;top:50%;translate:0 -50%;display:flex;color:var(--ink-muted);pointer-events:none}
   .resident-search input{padding-inline-start:var(--space-6)}
-  .leaf time,.count,.note{color:var(--ink-subtle)}
-  form{display:flex;flex-direction:column;gap:var(--space-5);flex:1;margin-top:var(--space-6)}
-  textarea{width:100%;min-height:7.5rem;resize:vertical;border:0;border-radius:0;padding:0 .2rem;color:var(--ink);caret-color:var(--accent);font:400 var(--text-lg)/2rem var(--font);background:repeating-linear-gradient(transparent 0 calc(2rem - 1px),color-mix(in srgb,var(--ink-subtle) 12%,transparent) calc(2rem - 1px) 2rem);scroll-padding:.25rem}
-  textarea::placeholder{color:var(--ink-subtle);font-style:italic}
+  .leaf time,.note{color:var(--ink-subtle)}
   .leaf-foot{margin-top:auto;padding-top:var(--space-4)}
   .entry-body{white-space:pre-wrap;overflow-wrap:anywhere;font:400 var(--text-xl)/1.6 var(--font);letter-spacing:var(--ls-prose);text-wrap:pretty;margin:var(--space-5) 0 var(--space-6)}
   .index{margin-top:var(--space-3);max-height:48dvh;overflow:auto;overscroll-behavior:contain;padding-right:.4rem}.index article{padding:var(--space-4) 0}.index article+article{border-top:1px solid var(--rule)}
@@ -514,7 +540,6 @@
     .page-marker:active .marker-face,.leaf button:not(.paper-control):enabled:active{translate:0 1px}
   }
   .leaf h2:focus-visible{outline:0;text-decoration:underline;text-decoration-color:var(--line-strong);text-decoration-thickness:1px;text-underline-offset:.12em}
-  textarea:focus-visible{outline:0;box-shadow:inset 2px 0 var(--line-strong);padding-left:.65rem}
   @media(prefers-reduced-motion:no-preference){dialog[open]{animation:unfold .22s var(--ease-out)}@keyframes unfold{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}}
   .page-copy{transform-origin:left center}
   @media(prefers-reduced-motion:no-preference){

@@ -16,7 +16,8 @@ If you started a journal at [the original address](https://lacuna-app.pages.dev)
 
 ### Write and read
 
-- **Write a page** (the pen, bottom right) opens a blank page of up to 500 characters. **Save page**, or press Control/Command+Enter.
+- **Write a page** (the pen, bottom right) opens a page for up to 500 characters and three photos. Use the toolbar to format text or place a photo at the cursor. Choose **Save page** or press Control/Command+Enter.
+- Spelling correction is off by default. Turn it on in **Journal settings → Privacy & storage** to use your browser and keyboard settings. Choose Basic spell check in Chrome or Edge for local checking.
 - Saved pages appear as markers above their buildings. Select a marker or a building to read its page; buildings holding several pages let you turn between them. **Forget this page** removes a page from the active journal.
 - **Pages** in the menu lists every page, with a link to visit each one in the city.
 
@@ -49,7 +50,7 @@ The browser encrypts the journal with Web Crypto AES-256-GCM and a key derived b
 
 **Keep a backup.** Clearing site storage, private browsing, or losing the device can erase the only copy. In **Journal settings → Privacy & storage**, download an encrypted `.lacuna-web-vault` backup. To restore it in any browser, choose **Restore from backup** on the passphrase screen and enter the original passphrase. A restored journal starts with sync off. A journal that is replaced is first kept as an encrypted copy, which you can download under Privacy & storage. Deleting the browser journal removes its active copy and those restore copies, but not downloaded backups or other devices.
 
-Exports are **plaintext**, unlike backups.
+Readable exports are **unencrypted**. Markdown includes photo descriptions. JSON and encrypted backups include the photos.
 
 ### Optional browser sync
 

@@ -5,10 +5,12 @@
   import { modal } from '$lib/modal.js';
   import { vaultRequest, loadVault, lockVault, vaultStore } from '$lib/stores/vault.svelte.js';
   import { downloadFile } from '$lib/story.js';
+  import { journalSpellingEnabled, setJournalSpelling } from '$lib/journal-spelling.js';
   import BrowserSync from './BrowserSync.svelte';
   let { show = $bindable(false) }: { show: boolean } = $props();
   let busy = $state(false), error = $state(''), message = $state('');
   let confirmCopy = $state('');
+  let spelling = $state(journalSpellingEnabled());
   let recoveryCopies = $state<string[]>([]);
   // Safari can clear a website's storage after seven days without a visit. Home Screen apps keep theirs.
   const appleBrowser = typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
@@ -22,6 +24,7 @@
     finally { busy = false; }
   }
   $effect(() => { if (show) untrack(() => run(async () => {
+    spelling = journalSpellingEnabled();
     const { browserVault } = await import('$lib/web-vault.js'); recoveryCopies = await browserVault().recoveryCopies();
   })); });
 </script>
@@ -29,12 +32,18 @@
   <div class="sheet-screen" style:z-index="225" use:modal={{ dismiss: () => { if (!busy) show = false; } }} role="dialog" aria-modal="true" aria-label="Privacy and storage" tabindex="-1" onclick={e => { if (!busy && e.target === e.currentTarget) show = false; }} onkeydown={e => { if (!busy && e.key === 'Escape') show = false; }} transition:fade={{ duration: 400, easing: cubicOut }}>
     <div class="journal-sheet">
       <h2>Privacy &amp; storage</h2>
-      <p>Your journal is encrypted in this browser. It locks after 15 minutes without keyboard or pointer activity. Unsaved words disappear when it locks.</p>
+      <p>Your journal is encrypted in this browser. It locks after 15 minutes without keyboard or pointer activity. Unsaved drafts disappear when it locks.</p>
       <button class="atlas-link" disabled={busy} onclick={() => run(async () => { await lockVault(); show = false; })}>Lock my space now</button>
       <button class="atlas-link" disabled={busy} onclick={() => run(async () => { const encrypted = await vaultRequest('vault/backup'); downloadFile(JSON.stringify(encrypted), `lacuna-${new Date().toISOString().slice(0, 10)}.lacuna-web-vault`, 'application/json'); message = 'Encrypted backup downloaded. Keep it and your passphrase somewhere you can recover.'; })}>Download an encrypted backup</button>
       <p class="note">The backup stays encrypted outside this app. Restore it from the lock screen with your passphrase.</p>
       {#if vaultStore.status?.deviceOnly}<p>Sync is off for this journal. You can keep an encrypted backup yourself or turn on sync below.</p>
       {/if}
+      <section>
+        <h3>Writing on this device</h3>
+        <p id="spelling-privacy" class="note">Spelling correction is off by default. It uses your browser and keyboard settings when enabled. Cloud spelling modes can send typed text to their provider. Choose Basic spell check in Chrome or Edge for local checking.</p>
+        <label for="journal-spelling"><input id="journal-spelling" type="checkbox" checked={spelling} aria-describedby="spelling-privacy"
+          onchange={event => { spelling = event.currentTarget.checked; setJournalSpelling(spelling); }}/><span>Spelling correction</span></label>
+      </section>
       <BrowserSync/>
       <section>
         <h3>Your encrypted journal</h3>
