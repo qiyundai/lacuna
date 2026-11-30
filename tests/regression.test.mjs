@@ -100,12 +100,26 @@ import { entriesStore, loadEntries } from '../packages/frontend/src/lib/stores/e
 import { draft, insertAt, deleteRange, clearDraft } from '../packages/frontend/src/lib/stores/draft.svelte.ts';
 import { storyStore, loadStory } from '../packages/frontend/src/lib/stores/story.svelte.ts';
 import { archiveMarkdown } from '../packages/frontend/src/lib/story.ts';
+import { journalSpellingEnabled, setJournalSpelling, journalSpellingKey } from '../packages/frontend/src/lib/journal-spelling.ts';
+import { removeLocal, writeLocal } from '../packages/frontend/src/lib/storage.ts';
 import { initWeather, weather } from '../packages/frontend/src/lib/stores/weather.svelte.ts';
 import { WebVault, envelopeToken } from '../packages/frontend/src/lib/web-vault.ts';
 import { newPairingCode, linkDevice, syncJournal, removeOnline, SyncConflict } from '../packages/frontend/src/lib/browser-sync.ts';
 import { saveRecoveryPasskey, readRecoveryPasskey } from '../packages/frontend/src/lib/sync-passkey.ts';
 import { webRequest } from '../packages/frontend/src/lib/web-api.ts';
 import { advance, firstMorning, home, population, workday } from '../packages/shared/river.ts';
+
+test('the journal requests spelling correction only after the writer opts in', t => {
+  removeLocal(journalSpellingKey);
+  t.after(() => removeLocal(journalSpellingKey));
+  assert.equal(journalSpellingEnabled(), false);
+  writeLocal(journalSpellingKey, 'unknown');
+  assert.equal(journalSpellingEnabled(), false);
+  setJournalSpelling(true);
+  assert.equal(journalSpellingEnabled(), true);
+  setJournalSpelling(false);
+  assert.equal(journalSpellingEnabled(), false);
+});
 
 test('settling the same cook on opposite banks changes deliveries, meals and paths', () => {
   const cook = {id:'cook',body:'I miss cooking for friends.'};
@@ -405,6 +419,98 @@ function webStorage() {
     },
   };
 }
+
+const samplePhoto = {
+  id: '1234567890abcdef'.repeat(2), mime: 'image/webp', width: 2, height: 2,
+  data: 'UklGRjAAAABXRUJQVlA4ICQAAABQAQCdASoCAAIAAUAmJQBOgCgAAP7lCv7oe+ryp7DO1bHw4AA=',
+};
+
+function photoPage(photo = samplePhoto) {
+  return { version: 1, doc: { type: 'doc', content: [
+    { type: 'journalPhoto', attrs: { id: photo.id, description: 'A little blue boat' } },
+  ] }, photos: [photo] };
+}
+
+test('formatted and photo-only pages survive encrypted restore, export and forgetting', async () => {
+  const storage = webStorage(), vault = new WebVault(storage);
+  const restored = new WebVault(webStorage());
+  await vault.unlock(samplePassphrase, true);
+  await webRequest('/entries', 'POST', thought(1, 'An earlier plain page.'), vault);
+  const richContent = photoPage();
+  richContent.doc.content.unshift({ type: 'paragraph', content: [{ type: 'text', text: 'By the canal', marks: [{ type: 'bold' }] }] });
+  richContent.doc.content.push({ type: 'bulletList', content: [{ type: 'listItem', content: [
+    { type: 'paragraph', content: [{ type: 'text', text: 'Saw a gull', marks: [{ type: 'italic' }] }] },
+  ] }] });
+  const write = { ...thought(2, 'By the canal\nSaw a gull'), city: true, richContent };
+  const { entry } = await webRequest('/entries', 'POST', write, vault);
+  assert.equal((await webRequest('/entries', 'POST', write, vault)).created, false);
+  await assert.rejects(webRequest('/entries', 'POST', { ...write, richContent: { ...richContent, photos: [{ ...samplePhoto, width: 1 }] } }, vault), { code: 'ENTRY_CONFLICT' });
+  for (const invalid of [{ ...richContent, photos: [] }, { ...richContent, photos: [{ ...samplePhoto, mime: 'image/svg+xml' }] }]) {
+    await assert.rejects(webRequest('/entries', 'POST', { ...write, entry_id: thought(8).entry_id, richContent: invalid }, vault), { code: 'BAD_PAGE' });
+  }
+  await assert.rejects(webRequest('/entries', 'POST', { ...write, body: 'Mismatched prose' }, vault), { code: 'BAD_PAGE' });
+
+  const beforeFailure = structuredClone(storage.current);
+  const onlyPhoto = { ...thought(3, ''), city: true, richContent: photoPage() };
+  storage.failed = true;
+  await assert.rejects(webRequest('/entries', 'POST', onlyPhoto, vault), /quota failure/);
+  assert.deepEqual(storage.current, beforeFailure);
+  assert.equal(vault.read().entries.length, 2);
+  storage.failed = false;
+  assert.equal((await webRequest('/entries', 'POST', onlyPhoto, vault)).entry.body, '');
+
+  const backup = await vault.backup();
+  assert.ok(!backup.ciphertext.includes(samplePhoto.data));
+  await restored.restore(backup, samplePassphrase);
+  const archive = await webRequest('/story/export', 'GET', undefined, restored);
+  assert.deepEqual(archive.entries.map(page => page.richContent), [undefined, richContent, onlyPhoto.richContent]);
+  assert.match(archiveMarkdown(archive), /<strong>By the canal<\/strong>\n\n\[Photo — A little blue boat\]\n\n- <em>Saw a gull<\/em>/);
+  assert.deepEqual((await webRequest('/entries?q=canal', 'GET', undefined, restored)).entries, [entry]);
+  for (const page of archive.entries.slice(1)) await webRequest(`/entries/${page.id}`, 'DELETE', undefined, restored);
+  const afterForget = await webRequest('/story/export', 'GET', undefined, restored);
+  assert.ok(!JSON.stringify(afterForget).includes(samplePhoto.data));
+  assert.ok(!archiveMarkdown(afterForget).includes('A little blue boat'));
+});
+
+test('oversized photo saves and offline merges retain each existing encrypted copy', async t => {
+  const DB = await createTestDatabase();
+  t.after(() => DB.sqlite.close());
+  const origin = 'https://lacuna.example', env = { DB, JWT_SECRET: 'fixture', FRONTEND_ORIGIN: origin };
+  const send = (url, init) => app.request(new Request(new URL(url, origin), { ...init, headers: { ...init.headers, Origin: origin } }), undefined, env);
+  const firstStorage = webStorage(), secondStorage = webStorage();
+  const first = new WebVault(firstStorage), second = new WebVault(secondStorage);
+  const code = newPairingCode();
+  await first.unlock(samplePassphrase, true);
+  await first.update(journal => {
+    journal.river = firstMorning(Math.floor(Date.now() / 1000));
+    journal.memoirs = Array.from({ length: 149 }, (_, index) => ({ id: `fixture-${index}`, generated_at: 123, prose: 'é'.repeat(15_000) }));
+  });
+  await first.setPairing(undefined, { code, enabled: true, version: 0, syncedRevision: -1, syncedPages: 0 });
+  await syncJournal(first, send);
+  await linkDevice(second, code, samplePassphrase, send);
+
+  const payload = Buffer.alloc(128 * 1024);
+  Buffer.from(samplePhoto.data, 'base64').copy(payload);
+  const richContent = photoPage({ ...samplePhoto, data: payload.toString('base64') });
+  const localPage = n => ({ ...thought(n, ''), city: true, richContent });
+  await webRequest('/entries', 'POST', localPage(1), first);
+  await webRequest('/entries', 'POST', localPage(2), second);
+  const beforeRejectedSave = firstStorage.current;
+  await assert.rejects(webRequest('/entries', 'POST', localPage(3), first), { code: 'PHOTO_SYNC_LIMIT' });
+  assert.deepEqual(firstStorage.current, beforeRejectedSave);
+  assert.equal(first.pageCount, 1);
+  await syncJournal(first, send);
+  await assert.rejects(syncJournal(second, send), error => error instanceof SyncConflict && /combined photos/.test(error.message));
+  assert.equal(second.read().entries[0].id, thought(2).entry_id);
+  await syncJournal(second, send, true);
+  assert.equal(secondStorage.backups.length, 1);
+  assert.equal(second.read().entries[0].id, thought(1).entry_id);
+  assert.deepEqual(second.read().entries[0].richContent, richContent);
+  const recovery = new WebVault(webStorage());
+  await recovery.restore(secondStorage.backups[0], samplePassphrase);
+  assert.equal(recovery.read().entries[0].id, thought(2).entry_id);
+});
+
 test('release headers allow the configured encrypted sync endpoint and keep other connections same-origin', async t=>{
   const directory=await mkdtemp(resolve('.test-output/headers-'));
   t.after(()=>rm(directory,{recursive:true,force:true}));
@@ -423,6 +529,7 @@ test('release headers allow the configured encrypted sync endpoint and keep othe
     execFileSync(process.execPath,[script],{cwd:directory,env});
     const policy=await readFile(headers,'utf8');
     assert.equal(/connect-src ([^;]+);/.exec(policy)?.[1],expected);
+    assert.equal(/img-src ([^;]+);/.exec(policy)?.[1], "'self' data: blob:");
     assert.deepEqual(policy.split(/\r?\n/).filter(line=>line==='/*'),['/*']);
     assert.match(policy,/Cache-Control: no-store/);
     assert.match(policy,/script-src 'self' 'sha256-/);

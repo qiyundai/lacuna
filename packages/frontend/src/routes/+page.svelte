@@ -6,6 +6,7 @@
 
   import Masthead from '$lib/components/Masthead.svelte';
   import UserMenu from '$lib/components/UserMenu.svelte';
+  import type { JournalContent } from '$lib/journal-content.js';
 
   import { onMount, tick } from 'svelte';
   let archiveRevision=$state(0);
@@ -15,7 +16,7 @@
     return ()=>window.removeEventListener('lacuna:sync-applied',refreshArchive);
   });
   let settings:UserMenu;
-  let busy=$state(false),draft=$state(''),draftId=$state('');
+  let busy=$state(false),draft=$state.raw<JournalContent>(),draftId=$state('');
   let view=$state<'town'|'journal'>('town');
   let surface:HTMLDivElement;
   let entrance:Animation|undefined;

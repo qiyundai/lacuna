@@ -12,13 +12,15 @@
     <header>
       <h1>Privacy at Lacuna</h1>
       <p class="opening">Your journal lives in your browser. You can write and read for free without an account. AI is off. You can choose to sync an encrypted copy across devices.</p>
-      <p>Updated <time datetime="2026-11-24">November 24, 2026</time></p>
+      <p>Updated <time datetime="2026-11-30">November 30, 2026</time></p>
     </header>
     <section>
       <h2>Your journal on this device</h2>
       <p>Lacuna is for writers aged 13 and older. We don’t ask your age or date of birth. Your pages stay on this device unless you turn on encrypted sync or make a copy yourself. You can save an encrypted backup. Anyone with a readable export can open it.</p>
       <p>Your passphrase encrypts everything you write, along with your city and any saved reflections, before it is stored in this browser. Lacuna never receives your passphrase and cannot reset it. Keep it, and an encrypted backup, somewhere safe.</p>
       <p>The city’s buildings and details are drawn from your entries on this device. Lacuna processes ordinary writing, reading and searching locally. Extensions and third-party keyboards may independently access text while you type. The journal locks when you reload the page or after 15 minutes without activity.</p>
+      <p>Photos are resized in your browser and saved with your encrypted pages. The saved copy contains the image without its original metadata, such as GPS coordinates. Photos are included in encrypted backups and in encrypted sync when you turn it on.</p>
+      <p>Lacuna requests spelling correction only if you turn it on in Privacy &amp; storage. This preference applies to the current browser. When enabled, spelling correction uses your browser and keyboard settings. Cloud spelling modes can send typed text to their provider. Choose Basic spell check in Chrome or Edge for local checking.</p>
       <p>Sound, music and interface preferences are stored on this device outside the encrypted journal. None of it is included in backups or sync. The example city contains fictional pages that you can visit without creating a journal.</p>
     </section>
     <section>
@@ -52,12 +54,12 @@
     <section>
       <h2>Backups and readable exports</h2>
       <p><strong>Download an encrypted backup</strong> saves a file you can restore in any browser with your original passphrase. Before restoring over an existing journal, Lacuna keeps an encrypted copy of it. A restored journal starts with sync off, so pair it again if you want to sync.</p>
-      <p><strong>Export journal</strong> creates a readable Markdown or JSON file. Anyone who has the file can read your words, and later changes to your journal won’t change it.</p>
+      <p><strong>Export journal</strong> creates a readable Markdown or JSON file. Markdown contains your writing and photo descriptions. JSON also includes your photos. Anyone who has the file can open it, and later changes to your journal won’t change it.</p>
     </section>
     <section>
       <h2>Forgetting and deleting</h2>
-      <p>Forgetting a page removes its words from the journal, along with anything drawn from them. Its place in the city remains. Downloads and backups you made earlier can still contain the words.</p>
-      <p>Paired devices apply the change the next time they sync. An offline or paused device keeps the earlier words until then. When sync resolves a conflict, forgotten pages stay forgotten.</p>
+      <p>Forgetting a page removes its words, photos, and related readings from the journal. Its place in the city remains. Earlier downloads and backups can still contain the page.</p>
+      <p>Paired devices apply the change the next time they sync. An offline or paused device keeps the page until then. When sync resolves a conflict, forgotten pages stay forgotten.</p>
       <p>Deleting a browser journal clears its encrypted journal, saved pairing code and the copies kept before restores. To remove the online copy as well, delete it in Privacy &amp; storage before you clear your last paired device. Downloaded files and journals on other devices have to be removed separately.</p>
     </section>
     <footer>

@@ -25,7 +25,7 @@
   <div class="sheet-screen" style:z-index="220" use:modal={{ dismiss: () => show = false }} role="dialog" aria-modal="true" aria-label="Take your words with you" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) show = false; }} onkeydown={e => { if (e.key === 'Escape') show = false; }} transition:fade={{ duration: 400 }}>
     <div class="journal-sheet">
       <h2>Export journal</h2>
-      <p>Markdown and JSON exports contain your saved words in readable text. Anyone with the file can read them, even after you forget a page. For a file you can restore with your passphrase, choose Download an encrypted backup in Privacy &amp; storage.</p>
+      <p>Markdown contains your writing and photo descriptions. JSON includes the photos themselves. Anyone with an export can read it. For a file you can restore with your passphrase, download an encrypted backup in Privacy &amp; storage.</p>
       <div class="formats">
         <button class="format" disabled={busy} onclick={() => take('markdown')}><span>A readable book</span><small>Markdown</small></button>
         <button class="format" disabled={busy} onclick={() => take('json')}><span>The complete archive</span><small>JSON</small></button>

@@ -142,6 +142,9 @@ export async function syncJournal(vault:WebVault,send:Transport=fetch,acceptClou
       data={...data,postcardRead:local.postcardRead,revision:Math.max(data.revision,local.revision)+1};
     }
     preserveForgottenPages(data,local);
+    if (data !== cloud && !acceptCloud && data.entries.some(entry => entry.richContent?.photos.length) && !vault.fitsSync(data)) {
+      throw new SyncConflict('The combined photos exceed the online size limit. Keep an encrypted copy of this device and continue from the online journal.');
+    }
     await vault.setPairing(pairing,checkpoint,
       {data,expectedRevision:local.revision,backup:diverged && acceptCloud});
     return;

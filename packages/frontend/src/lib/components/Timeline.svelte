@@ -11,6 +11,7 @@
   import { overlayStore } from '$lib/stores/overlay.svelte.js';
   import { sessionVersion } from '$lib/session-version.js';
   import { resetJournalData } from '$lib/stores/session.svelte.js';
+  import JournalPage from './JournalPage.svelte';
 
   let query = $state(''), kept = $state(false), searching = $state(false);
   let results = $state<EntryData[]>([]), nextCursor = $state<string | null>(null);
@@ -115,9 +116,9 @@
         <h2>{group.label}</h2>
         <div class="thoughts">
           {#each group.entries as entry (entry.id)}
-            <button class="thought" onclick={() => open(entry)} aria-label={`Read thought from ${dateLabel(entry.created_at)}: ${entry.body.slice(0, 60)}`}>
+            <button class="thought" onclick={() => open(entry)} aria-label={`Read thought from ${dateLabel(entry.created_at)}: ${entry.body.slice(0, 60) || 'Photo page'}`}>
               <time datetime={new Date(entry.created_at * 1000).toISOString()}>{dateLabel(entry.created_at, { day: 'numeric', weekday: 'short' })}</time>
-              <span class="words">{entry.body}</span>
+              <span class="words">{entry.body || 'Photo page'}</span>
               <span class="kept-mark" aria-label={entry.kept_at ? 'Kept close' : undefined}>{entry.kept_at ? '✧' : ''}</span>
             </button>
           {/each}
@@ -133,14 +134,14 @@
   <div class="thought-screen" use:modal={{ dismiss: close }} role="dialog" aria-modal="true" aria-label="A thought you held" tabindex="-1" onclick={e => { if (e.target === e.currentTarget) close(); }} onkeydown={e => { if (e.key === 'Escape') close(); }} transition:fade={{ duration: 400, easing: cubicOut }}>
     <article class="thought-reader">
       <time class="whisper">{dateLabel(selected.created_at)}</time>
-      <p class="held-words">{selected.body}</p>
+      <div class="held-words"><JournalPage entry={selected}/></div>
       <div class="thought-actions">
         <button class="quiet-toggle kept" disabled={busy} aria-pressed={!!selected.kept_at} onclick={keepThought}>{selected.kept_at ? '✧ kept close' : '✧ keep close'}</button>
         <button class="quiet-toggle" disabled={busy} aria-expanded={confirming} onclick={() => confirming = !confirming}>forget this page</button>
       </div>
       {#if confirming}
         <div class="release" transition:fade={{ duration: 250 }}>
-          <p>This removes the words and related readings from your active journal. The address stays. Earlier backups and exports may still contain the page.</p>
+          <p>This removes the page, its photos, and related readings from your active journal. The address stays. Earlier backups and exports may still contain the page.</p>
           <div class="release-actions"><button class="quiet-toggle" disabled={busy} onclick={() => confirming = false}>keep this page</button>
           <button class="quiet-toggle danger" disabled={busy} onclick={forgetThought}>forget page</button></div>
         </div>

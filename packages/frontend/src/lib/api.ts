@@ -4,6 +4,7 @@ import type { Book } from '../../../shared/living-book.js';
 import { sessionVersion } from './session-version.js';
 import { defaultApiOrigin } from '../../../shared/sync-packet.js';
 import type { RiverClock, Settlement } from '../../../shared/river.js';
+import type { JournalContent } from './journal-content.js';
 export const apiBase = import.meta.env.VITE_API_URL ?? (
   import.meta.env.DEV ? 'http://localhost:8787' : defaultApiOrigin
 );
@@ -32,7 +33,7 @@ export const api = {
   city: {
     get: () => request<{entries:EntryData[];forgotten:ForgottenAddress[];postcardRead?:number;census:import('./town/citizens.js').Census}>('/city'),
     readPostcard: (edition:number) => request<number>('/city/postcard',{method:'POST',body:JSON.stringify({edition})}),
-    write: (body:string, solidified_at:number, entry_id:string) => request<{entry:EntryData;created:boolean}>('/entries', {method:'POST',body:JSON.stringify({body,solidified_at,entry_id,city:true})}),
+    write: (body:string, solidified_at:number, entry_id:string, richContent?:JournalContent) => request<{entry:EntryData;created:boolean}>('/entries', {method:'POST',body:JSON.stringify({body,solidified_at,entry_id,city:true,richContent})}),
   },
   entries: {
     list: (cursor?: string, filter: { query?: string; kept?: boolean } = {}) =>
@@ -76,6 +77,7 @@ export interface EntryData extends VillageEntry {
   id: string;
   user_id: string;
   body: string;
+  richContent?: JournalContent;
   created_at: number;
   solidified_at: number | null;
   kept_at: number | null;

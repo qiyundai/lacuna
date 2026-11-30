@@ -7,6 +7,8 @@ import { forgetFromBook, validBook, type Book } from '../../../shared/living-boo
 import { forgetPageAt, validCityHistory, type ForgottenAddress } from '../../../shared/city-address.js';
 
 import { emptyCensus, validCensus, settleCity, type Census } from './town/citizens.js';
+import { syncLimit } from '../../../shared/sync-packet.js';
+import { journalBody, pageTextLimit, validJournalContent } from './journal-content.js';
 
 
 export interface WebJournal {
@@ -75,18 +77,29 @@ async function keyFor(passphrase: string, salt: string): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salt), iterations: 600000 }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
+function webEnvelope(owner: string, salt: string, iv: string, ciphertext: string): WebEnvelope {
+  return { format: 'lacuna.web-vault.v1', owner, kdf: 'pbkdf2-sha256-600000', salt, iv, ciphertext };
+}
+function portableJournal({ deviceSync, reflectionConsent, ...journal }: WebJournal): WebJournal {
+  return journal;
+}
+function encodedAesGcmSize(plaintextBytes: number): number {
+  return 4 * Math.ceil((plaintextBytes + 16) / 3);
+}
 async function seal(data: WebJournal, key: CryptoKey, owner: string, salt: string): Promise<WebEnvelope> {
   const plaintext = encoder.encode(JSON.stringify(data));
   if (plaintext.length > MAX_BYTES) throw new WebVaultError('VAULT_FULL', 'This journal is full. Download a backup before removing thoughts.');
   const iv = random(12);
   const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: bytes(iv), additionalData: aad(owner), tagLength: 128 }, key, plaintext);
-  return { format: 'lacuna.web-vault.v1', owner, kdf: 'pbkdf2-sha256-600000', salt, iv, ciphertext: base64(new Uint8Array(encrypted)) };
+  return webEnvelope(owner, salt, iv, base64(new Uint8Array(encrypted)));
 }
 async function open(envelope: WebEnvelope, key: CryptoKey): Promise<WebJournal> {
   const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.iv), additionalData: aad(envelope.owner), tagLength: 128 }, key, bytes(envelope.ciphertext));
   const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext));
   if (data?.format !== 'lacuna.web-journal.v1' || !Number.isSafeInteger(data.revision) || !Array.isArray(data.entries) || !Array.isArray(data.memoirs) || !data.graph || !Array.isArray(data.graph.nodes) || !data.weights || typeof data.weights !== 'object' || Array.isArray(data.weights)) throw new Error('Invalid journal');
-  if (!data.entries.every((e: EntryData) => e && typeof e.id === 'string' && /^[a-f0-9]{32}$/.test(e.id) && typeof e.user_id === 'string' && typeof e.body === 'string' && e.body.length <= 500 && Number.isSafeInteger(e.created_at) && e.created_at >= 0 && e.created_at < 1e12 && (e.solidified_at === null || Number.isSafeInteger(e.solidified_at)) && (e.kept_at === null || Number.isSafeInteger(e.kept_at))) || !data.memoirs.every((m: MemoirEdition) => m && typeof m.id === 'string' && typeof m.prose === 'string' && m.prose.length <= 30000 && Number.isSafeInteger(m.generated_at))) throw new Error('Invalid journal records');
+  if (!data.entries.every((e: EntryData) => e && typeof e.id === 'string' && /^[a-f0-9]{32}$/.test(e.id) && typeof e.user_id === 'string' && typeof e.body === 'string' && e.body.length <= pageTextLimit && Number.isSafeInteger(e.created_at) && e.created_at >= 0 && e.created_at < 1e12 && (e.solidified_at === null || Number.isSafeInteger(e.solidified_at)) && (e.kept_at === null || Number.isSafeInteger(e.kept_at))) || !data.memoirs.every((m: MemoirEdition) => m && typeof m.id === 'string' && typeof m.prose === 'string' && m.prose.length <= 30000 && Number.isSafeInteger(m.generated_at))) throw new Error('Invalid journal records');
+  if (data.entries.some((entry: EntryData) => entry.richContent !== undefined
+    && (!validJournalContent(entry.richContent) || entry.body !== journalBody(entry.richContent.doc)))) throw new Error('Invalid page content');
   if(data.census!==undefined && !validCensus(data.census))throw new Error('Invalid resident records');
   if(data.postcardRead!==undefined && (!Number.isSafeInteger(data.postcardRead) || data.postcardRead<0))throw new Error('Invalid postcard edition');
   if(!validCityHistory(data.entries,data.forgotten))throw new Error('Invalid city addresses');
@@ -252,9 +265,15 @@ export class WebVault {
       const data=this.read(),generation=this.generation;
       if (!await this.current() || !this.unlocked || this.generation!==generation) throw new Error('Reopen this journal to use the latest saved copy.');
       if (!this.pairing && !data.reflectionConsent) return this.envelope!;
-      delete data.reflectionConsent;
-      return seal(data,this.key!,this.envelope!.owner,this.envelope!.salt);
+      return seal(portableJournal(data),this.key!,this.envelope!.owner,this.envelope!.salt);
     });
+  }
+  fitsSync(data: WebJournal): boolean {
+    const envelope = this.envelope;
+    if (!envelope) return false;
+    const headerBytes = encoder.encode(JSON.stringify(webEnvelope(envelope.owner, envelope.salt, envelope.iv, ''))).length;
+    const journalBytes = encoder.encode(JSON.stringify(portableJournal(data))).length;
+    return encodedAesGcmSize(headerBytes + encodedAesGcmSize(journalBytes)) <= syncLimit;
   }
   get pairing() {
     return this.unlocked && this.data?.deviceSync ? {...this.data.deviceSync} : undefined;

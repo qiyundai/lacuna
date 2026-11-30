@@ -1,4 +1,5 @@
 import type { ArchiveData, EntryData } from './api.js';
+import type { JournalBlock, JournalInline } from './journal-content.js';
 
 export function dateLabel(unix: number, options: Intl.DateTimeFormatOptions = { month: 'long', day: 'numeric', year: 'numeric' }) {
   return new Date(unix * 1000).toLocaleDateString(undefined, options);
@@ -14,9 +15,37 @@ export function groupThoughts(entries: EntryData[]) {
   }
   return groups;
 }
+function escapeMarkdown(text: string): string {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/[\\`*_[\]{}#!+.~|-]/g, '\\$&');
+}
+
+function markdownRun(run: JournalInline): string {
+  if (run.type === 'hardBreak') return '  \n';
+  const text = escapeMarkdown(run.text);
+  return (run.marks ?? []).reduceRight((value, mark) => mark.type === 'bold' ? `<strong>${value}</strong>` : `<em>${value}</em>`, text);
+}
+
+function markdownBlocks(blocks: JournalBlock[]): string {
+  return blocks.map(block => {
+    if (block.type === 'paragraph') return (block.content ?? []).map(markdownRun).join('');
+    if (block.type === 'journalPhoto') {
+      const description = block.attrs.description.trim();
+      return description ? `[Photo — ${escapeMarkdown(description)}]` : '[Photo]';
+    }
+    return block.content.map((item, index) => {
+      const marker = block.type === 'orderedList' ? `${(block.attrs?.start ?? 1) + index}. ` : '- ';
+      const lines = markdownBlocks(item.content).split('\n');
+      return marker + lines.map((line, index) => index && line ? ' '.repeat(marker.length) + line : line).join('\n');
+    }).join('\n');
+  }).filter(Boolean).join('\n\n');
+}
+
 export function archiveMarkdown(archive: ArchiveData) {
   const lines = ['# Lacuna', '', `Exported ${archive.exported_at}`, '', '## Your words', ''];
-  for (const entry of archive.entries) lines.push(`### ${dateLabel(entry.created_at)}${entry.kept_at ? ' · Kept close' : ''}`, '', entry.body, '');
+  for (const entry of archive.entries) {
+    const page = entry.richContent ? markdownBlocks(entry.richContent.doc.content) : entry.body;
+    lines.push(`### ${dateLabel(entry.created_at)}${entry.kept_at ? ' · Kept close' : ''}`, '', page, '');
+  }
   if (archive.memoirs.length) lines.push('## Living memoir editions', '', 'Generated reflections, shaped from your entries.', '');
   for (const edition of archive.memoirs) lines.push(`### ${dateLabel(edition.generated_at)}`, '', edition.prose, '');
   for(const chapter of archive.book?.chapters??[]){

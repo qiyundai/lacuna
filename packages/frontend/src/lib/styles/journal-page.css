@@ -1,0 +1,36 @@
+.journal-prose { overflow-wrap: anywhere; }
+.journal-prose :where(p, ol, ul) { margin-block: .55em; }
+.journal-prose > :first-child { margin-block-start: 0; }
+.journal-prose > :last-child { margin-block-end: 0; }
+.journal-prose :where(ol, ul) { padding-inline-start: 1.4em; }
+.journal-prose li > p { margin-block: 0; }
+
+.journal-photo {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 1em auto;
+  padding: .25rem .25rem .4rem;
+  background: #fffdf5;
+  border: 1px solid #d7d0ba;
+  box-shadow: 0 2px 5px #332a2118;
+}
+.journal-photo img {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: min(25rem, 58dvh);
+  inline-size: auto;
+  block-size: auto;
+  object-fit: contain;
+}
+.journal-photo::before, .journal-photo::after {
+  position: absolute;
+  inset-block-start: -.32rem;
+  width: 2.4rem;
+  height: .7rem;
+  content: '';
+  background: #e0ca96c9;
+  pointer-events: none;
+}
+.journal-photo::before { inset-inline-start: -.2rem; transform: rotate(-15deg); }
+.journal-photo::after { inset-inline-end: -.2rem; transform: rotate(15deg); }

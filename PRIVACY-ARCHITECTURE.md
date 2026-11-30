@@ -2,6 +2,8 @@
 
 The public privacy policy is available at `/privacy`. The browser journal starts in IndexedDB, encrypted with AES-256-GCM and a passphrase-derived key (PBKDF2-HMAC-SHA256, 600,000 iterations and a random salt). An unlocked browser holds the decryption key in memory. Ordinary journaling and the city’s entry-based visual details run locally.
 
+Photo import decodes and resizes on the device. Re-encoding removes the original metadata. Saved photos are part of the encrypted page in backups and optional sync. The journal editor asks for browser and keyboard spelling correction only after the writer enables it. Some browser modes send typed text to their provider. The choice is stored per browser in local preferences.
+
 ## Browser sync and recovery
 
 Enabling sync creates a random 256-bit pairing secret. HKDF derives separate storage-access and encryption keys. Each transfer wraps an encrypted browser vault with AES-GCM using a fresh IV and authenticated version. The Worker receives the access credential, version and ciphertext. D1 uses a hash of the credential as the storage address. Passphrases, pairing codes, AI consent and decryption keys are excluded from the transferred journal. Sync needs no account. Rate limits use daily keyed IP pseudonyms.
@@ -10,7 +12,7 @@ An optional recovery passkey stores the pairing secret as the user handle of a d
 
 Cloud version checks protect offline edits. Compatible additions can merge. Other conflicts require an explicit choice that saves a local recovery copy. Forgotten addresses persist through resolution. Pausing affects one device. Deleting the online copy clears the ciphertext and retains a version marker. Deleting a browser journal clears its local vault and recovery copies. Independent devices, downloads and provider history have their own lifetimes.
 
-A portable browser backup requires its original passphrase. Restoring a file starts with sync and AI sharing off. Markdown and JSON exports are readable. Music imported into the browser is stored outside the vault and excluded from journal backups and sync.
+A portable browser backup requires its original passphrase. Restoring a file starts with sync and AI sharing off. Markdown exports contain formatted text and photo descriptions. Readable JSON exports also include photos. Music imported into the browser is stored outside the vault and excluded from journal backups and sync.
 
 ## AI reflections
 
