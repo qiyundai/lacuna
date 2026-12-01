@@ -34,26 +34,34 @@ type Tile={mesh:T.Object3D;dispose:()=>void};
 
 function tileRing(size:number,radius:number,west:number,east:number,make:(x:number,z:number)=>Tile|null){
   const group=new T.Group(),tiles=new Map<string,Tile|null>();
+  const pending:{key:string;x:number;z:number;distance:number}[]=[];
   let lastX=Infinity,lastZ=Infinity;
   function clear(){
     for(const tile of tiles.values())tile?.dispose();
-    group.clear();tiles.clear();lastX=lastZ=Infinity;
+    group.clear();tiles.clear();pending.length=0;lastX=lastZ=Infinity;
   }
-  function view(eye:T.Vector3){
+  function view(eye:T.Vector3,deadline=Infinity){
     const x=Math.floor(eye.x/size),z=Math.floor(eye.z/size);
-    if(x===lastX&&z===lastZ)return;
-    lastX=x;lastZ=z;
-    const active=new Set<string>();
-    for(let i=Math.max(Math.floor(west/size),x-radius);i<=Math.min(Math.floor(east/size),x+radius);i++){
-      for(let j=z-radius;j<=z+radius;j++){
-        const key=i+','+j;active.add(key);
-        if(tiles.has(key))continue;
-        const tile=make(i,j);tiles.set(key,tile);if(tile)group.add(tile.mesh);
+    if(x!==lastX||z!==lastZ){
+      lastX=x;lastZ=z;pending.length=0;
+      const active=new Set<string>();
+      for(let i=Math.max(Math.floor(west/size),x-radius);i<=Math.min(Math.floor(east/size),x+radius);i++){
+        for(let j=z-radius;j<=z+radius;j++){
+          const key=i+','+j;active.add(key);
+          if(!tiles.has(key))pending.push({key,x:i,z:j,distance:((i+.5)*size-eye.x)**2+((j+.5)*size-eye.z)**2});
+        }
+      }
+      pending.sort((a,b)=>b.distance-a.distance);
+      for(const [key,tile] of tiles)if(!active.has(key)){
+        if(tile){group.remove(tile.mesh);tile.dispose();}tiles.delete(key);
       }
     }
-    for(const [key,tile] of tiles)if(!active.has(key)){
-      if(tile){group.remove(tile.mesh);tile.dispose();}tiles.delete(key);
-    }
+    if(!pending.length)return false;
+    do{
+      const {key,x,z}=pending.pop()!;
+      const tile=make(x,z);tiles.set(key,tile);if(tile)group.add(tile.mesh);
+    }while(pending.length&&performance.now()<deadline);
+    return pending.length>0;
   }
   return {group,view,clear};
 }
@@ -109,9 +117,10 @@ export function corridorForest(models:T.Group[],height:Surface,coverAt:Cover,wes
     roots.set(group,bounds);
     return {mesh:group,dispose(){group.traverse(mesh=>{if(mesh instanceof T.InstancedMesh)mesh.dispose();});}};
   });
-  return {...ring,view(eye:T.Vector3){
-    ring.view(eye);
+  return {...ring,view(eye:T.Vector3,deadline?:number){
+    const pending=ring.view(eye,deadline);
     for(const tile of ring.group.children)tile.visible=roots.get(tile)!.distanceToPoint(eye)<boughEnd;
+    return pending;
   }};
 }
 
@@ -130,9 +139,10 @@ export function distantCrowns(height:Surface,coverAt:Cover,west:number,east:numb
   const middle=ring(21,farCrownEnd,0),far=ring(32,woodlandEnd,1);
   const group=new T.Group();group.add(middle.group,far.group);
   function clear(){middle.clear();far.clear();}
-  function view(camera:T.Vector3){
+  function view(camera:T.Vector3,deadline?:number){
+    let pending=false;
     for(const [band,inner,outer] of [[middle,0,farCrownEnd],[far,farCrownStart,woodlandEnd]] as const){
-      band.view(camera);
+      pending=band.view(camera,deadline)||pending;
       for(const tile of band.group.children){
         const box=(tile as T.Mesh).geometry.boundingBox!;
         const x=Math.max(box.min.x-camera.x,0,camera.x-box.max.x),z=Math.max(box.min.z-camera.z,0,camera.z-box.max.z);
@@ -141,6 +151,7 @@ export function distantCrowns(height:Surface,coverAt:Cover,west:number,east:numb
         tile.visible=x*x+z*z<outer*outer && farX*farX+farZ*farZ>inner*inner;
       }
     }
+    return pending;
   }
   return {group,clear,view,boughs,dispose(){clear();boughs.dispose();}};
 }
@@ -213,12 +224,13 @@ export function corridorGrass(height:Surface,hasTownLawn:(x:number,z:number)=>bo
     const mesh=new T.Mesh(g,material);mesh.name='Corridor meadow';mesh.receiveShadow=true;
     return {mesh,dispose:()=>g.dispose()};
   });
-  function view(camera:T.Vector3){
-    ring.view(camera);
+  function view(camera:T.Vector3,deadline?:number){
+    const pending=ring.view(camera,deadline);
     for(const tile of ring.group.children){
       const box=(tile as T.Mesh<T.InstancedBufferGeometry>).geometry.boundingBox!;
       tile.visible=box.distanceToPoint(camera)<drawDistance;
     }
+    return pending;
   }
   return {...ring,view,dispose(){ring.clear();material.dispose();}};
 }

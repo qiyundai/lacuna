@@ -6,6 +6,8 @@ import * as T from 'three';
 import { paintedCoast } from '../packages/frontend/src/lib/town/painted-coast.ts';
 import { venueKinds, riverVenues, siteName, isRiverVenue } from '../packages/frontend/src/lib/town/architecture-catalog.ts';
 import { createHarborBuildings } from '../packages/frontend/src/lib/town/harbor-buildings.ts';
+import { createModelWorkshop } from '../packages/frontend/src/lib/town/model-workshop.ts';
+import { shopRoof } from '../packages/frontend/src/lib/town/river-shopfronts.ts';
 import { currentRiverEdition, forgetPageAt, validCityHistory } from '../packages/shared/city-address.ts';
 
 function pages(seed, count, edition = currentRiverEdition) {
@@ -53,6 +55,21 @@ test('places appear across writing horizons and cycle through elevations on retu
       assert.ok(plan.sites.indexOf(visits[0])>=riverVenues[kind].after);
     }
   }
+});
+
+test('stepped bindery gables submit only faces with valid normals', () => {
+  const workshop=createModelWorkshop(3.264,2.9);
+  try{
+    const roof=workshop.module(parts=>shopRoof(parts,'bindery',3.264,2.9,true));
+    roof.traverse(part=>{
+      if(!part.isMesh)return;
+      const normals=part.geometry.getAttribute('normal');
+      for(let i=0;i<normals.count;i++){
+        const length=Math.hypot(normals.getX(i),normals.getY(i),normals.getZ(i));
+        assert.ok(Number.isFinite(length)&&length>.99);
+      }
+    });
+  }finally{workshop.dispose();}
 });
 
 test('every new address has distinct elevations, illustrated pages, lit glazing, a connected door and growable rooms', () => {

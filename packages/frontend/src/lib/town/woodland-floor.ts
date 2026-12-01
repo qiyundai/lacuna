@@ -11,6 +11,7 @@ export function woodlandFloor(ground:(x:number,z:number)=>number,cover:(x:number
   texture.minFilter=texture.magFilter=T.LinearFilter;texture.wrapT=T.RepeatWrapping;
   const layout=new T.Vector4(left*groveCell,width*groveCell,rows*groveCell,0);
   const loaded=new Map<number,number>(),gardens=new Set<{x:number;z:number;size:number}[]>();
+  const pending:number[]=[];
   let lastBand=Infinity;
   function clear(){loaded.clear();lastBand=Infinity;}
   function invalidateGarden(crowns:{z:number;size:number}[]){
@@ -56,18 +57,25 @@ export function woodlandFloor(ground:(x:number,z:number)=>number,cover:(x:number
       if(tree.z+tree.size>=first*groveCell && tree.z-tree.size<=(first+band)*groveCell)shade(tree);
     }
   }
-  function view(z:number){
+  function view(z:number,deadline=Infinity){
     const center=Math.floor(z/(band*groveCell));
-    if(center===lastBand)return;
-    lastBand=center;
-    const start=center-bands/2;
-    layout.w=(start+bands*.5)*band*groveCell;
-    for(let j=start;j<start+bands;j++){
-      const slot=T.MathUtils.euclideanModulo(j,bands);
-      if(loaded.get(slot)===j)continue;
-      fill(j,slot);loaded.set(slot,j);
+    if(center!==lastBand){
+      lastBand=center;pending.length=0;
+      const start=center-bands/2;
+      layout.w=center*band*groveCell;
+      for(let section=start;section<start+bands;section++){
+        const slot=T.MathUtils.euclideanModulo(section,bands);
+        if(loaded.get(slot)!==section)pending.push(section);
+      }
+      pending.sort((a,b)=>Math.abs(b-center)-Math.abs(a-center));
     }
+    if(!pending.length)return false;
+    do{
+      const section=pending.pop()!,slot=T.MathUtils.euclideanModulo(section,bands);
+      fill(section,slot);loaded.set(slot,section);
+    }while(pending.length&&performance.now()<deadline);
     texture.needsUpdate=true;
+    return pending.length>0;
   }
   return {texture,layout,clear,addGarden,view,dispose(){gardens.clear();texture.dispose();}};
 }

@@ -39,6 +39,7 @@ export async function harborWorkshop(breezeTime={value:0},snowCover={value:0}){
   const clockHour={value:0},fixtures=publicFixtures();
   const textures=new T.TextureLoader();
   const materials={} as Record<Skin,T.MeshStandardMaterial>;
+  const painting=loadGouache();
   const loaded=await Promise.all(surfaceNames.map(async name=>{
     const texture=await textures.loadAsync('/city/materials/'+name+'.webp');
     texture.colorSpace=T.SRGBColorSpace;texture.wrapS=texture.wrapT=T.RepeatWrapping;texture.anisotropy=4;
@@ -135,7 +136,7 @@ export async function harborWorkshop(breezeTime={value:0},snowCover={value:0}){
   }
   const box=(p:Part,k:Skin,x:number,y:number,z:number,w:number,h:number,d:number)=>piece(p,geometries.box,k,x,y,z,w,h,d);
   const pole=(p:Part,k:Skin,x:number,y:number,z:number,w:number,h:number)=>piece(p,geometries.round,k,x,y,z,w,h,w);
-  const paint = await loadGouache();
+  const paint=await painting;
   const forest=coastalTrees(breezeTime,paint,snowCover);
   const treeModels=forest.trees;
   function tree(p:Part,x:number,y:number,z:number,h:number,seed:number){

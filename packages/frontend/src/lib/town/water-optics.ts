@@ -27,8 +27,9 @@ export function waterReflection(geometry:T.BufferGeometry,clock:T.IUniform<numbe
     }
     const elapsed=clock.value-reflectedAt;
     const travel=T.MathUtils.clamp((eye.y-mirrorPoint.y)*.025,.25,2.5);
+    const moving=reflectedEye.distanceToSquared(eye)>travel*travel || Math.abs(reflectedRotation.dot(camera.quaternion))<.9998;
     if(elapsed<0 || elapsed>=interval || surface.forceUpdate || !reflectedProjection.equals(camera.projectionMatrix)
-      || reflectedEye.distanceToSquared(eye)>travel*travel || Math.abs(reflectedRotation.dot(camera.quaternion))<.9998){
+      || (moving && (elapsed===0 || elapsed>=interval*.72))){
       const mirror=surface.getReflectionCamera(camera);
       mirror.layers.set(0);
       reflectionCameras.add(mirror);
@@ -66,6 +67,14 @@ export const waterNoise=`
     float a=roughness*roughness,nh=max(dot(normal,halfAngle),0.);
     float denominator=1.-nh*nh+a*nh*nh;
     return .0058*a/max(.00001,denominator*denominator);
+  }
+
+  vec3 reflectionColor(sampler2D image,vec4 coordinate,vec2 displacement,vec3 sky,float enabled){
+    if(enabled<.5 || coordinate.w<=.0001)return sky;
+    vec2 uv=coordinate.xy/coordinate.w+displacement;
+    vec2 edge=min(uv,1.-uv);
+    float coverage=smoothstep(0.,.025,min(edge.x,edge.y));
+    return mix(sky,texture2D(image,clamp(uv,.001,.999)).rgb,coverage);
   }
 `;
 

@@ -122,13 +122,11 @@ export function createBayWater(sunDirection:T.Vector3,sun:T.DirectionalLight,hdr
         propWash+=energy*(.32*envelope+.6*exp(-closest*closest/(.28+.08*age)-age*.60))*(.54+.46*breeze);
       }
       vec3 n=normalize(vec3(slope.x,1.,slope.y));
-      vec2 uv=vUv.xy/vUv.w;
       float fresnel=.024+.92*pow(1.-clamp(dot(eye,n),0.,1.),4.);
       vec3 reflectedBend=mat3(viewMatrix)*(reflect(-eye,n)-reflect(-eye,vec3(0.,1.,0.)));
       vec2 distortion=reflectedBend.xy*vec2(.13,.21)*min(1.,48./max(range,1.));
       distortion*=1.-smoothstep(160.,1100.,range);
-      vec3 reflected=reflectionEnabled>.5?texture2D(tDiffuse,clamp(uv+distortion,.001,.999)).rgb:
-        mix(vec3(.019,.030,.052),vec3(.25,.32,.35),daylight);
+      vec3 reflected=reflectionColor(tDiffuse,vUv,distortion,mix(vec3(.019,.030,.052),vec3(.25,.32,.35),daylight),reflectionEnabled);
       float coast=(1.-smoothstep(0.,14.,max(bounds.x-station,station-bounds.y)));
       float shallow=exp(-.16*max(0.,bankDistance))*(.68+.32*field.y);
       vec3 body=mix(vec3(.017,.080,.113),vec3(.062,.171,.146),shallow);

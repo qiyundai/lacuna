@@ -62,7 +62,7 @@
   let forgotten=$state.raw<ForgottenAddress[]>([]);
   const weeks=$derived(writingWeeks([...entries,...forgotten]));
   const edition=$derived(postcardEdition(weeks));
-  let ready=$state(false),paused=$state(false),graphicsError=$state(false),error=$state(''),notice=$state('');
+  let ready=$state(false),painted=$state(false),paused=$state(false),graphicsError=$state(false),error=$state(''),notice=$state('');
   let readId=$state('');
   let markers=$state.raw<PageMarker[]>([]),writingDate=$state(new Date());
   const valleyViews=['City','Overlook'] as const;
@@ -112,7 +112,7 @@
   const folios=$derived(new Map([...entries,...forgotten].sort((a,b)=>a.created_at-b.created_at||a.id.localeCompare(b.id)).map((page,i)=>[page.id,i+1])));
   const fullDate=new Intl.DateTimeFormat(undefined,{month:'long',day:'numeric',year:'numeric'});
   const weekday=new Intl.DateTimeFormat(undefined,{weekday:'long'});
-  const opening=$derived((!ready||!scene)&&!error&&!graphicsError);
+  const opening=$derived((!ready||!painted)&&!error&&!graphicsError);
   const statusLine=$derived(error||(graphicsError?'City view unavailable. Your journal is open.':notice||(!entries.length&&ready?(forgotten.length?'No pages left to read.':'Your first page begins the city.'):'')));
   function loadComposer() {
     return composerLoad ??= import('./JournalComposer.svelte').then(({ default: component }) => {
@@ -123,7 +123,7 @@
       throw cause;
     });
   }
-  $effect(() => { if (ready && !readOnly && (scene || graphicsError)) void loadComposer().catch(() => {}); });
+  $effect(() => { if (ready && !readOnly && (painted || graphicsError)) void loadComposer().catch(() => {}); });
   const date=new Intl.DateTimeFormat(undefined,{year:'numeric',month:'short',day:'numeric'});
   let readRequest=0;
   async function read(){
@@ -146,7 +146,7 @@
     try{
       const {createHarbor}=await import('$lib/town/harbor.js');
       if(!alive)return;
-      const city=await createHarbor(canvas,readPage,afterglow,next=>{if(alive)markers=next;},fixedHour,visit=>{if(alive)resident=visit;},meet,lightBudget,weatherPreview);
+      const city=await createHarbor(canvas,readPage,afterglow,next=>{if(alive)markers=next;},fixedHour,visit=>{if(alive)resident=visit;},meet,lightBudget,weatherPreview,()=>{if(alive)painted=true;});
       if(alive)scene=city;else city.destroy();
     }catch{if(alive)graphicsError=true;}
   }
@@ -178,7 +178,7 @@
     return ()=>untrack(()=>{musicWindow.scenes--;});
   });
   $effect(()=>{
-    if(scene){scene.update(plan,savedPage);savedPage=undefined;}
+    if(scene&&ready){scene.update(plan,savedPage);savedPage=undefined;}
   });
 
   async function dismiss(){

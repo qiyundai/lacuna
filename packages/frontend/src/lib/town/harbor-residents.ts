@@ -27,6 +27,38 @@ export function residentMotion(resident:HarborResident,seconds:number,length:num
 
 type ResidentMotion = ReturnType<typeof residentMotion> & HillMotion & {gesture?:ShopperGesture;beat?:number;strength?:number};
 
+function residentMaps(material:T.Material){
+  return material instanceof T.MeshStandardMaterial
+    ? [material.map,material.normalMap,material.roughnessMap,material.metalnessMap,material.aoMap]
+    : [];
+}
+
+async function fitResidentTextures(scene:T.Object3D,maxSize:number){
+  if(typeof ImageBitmap==='undefined'||typeof createImageBitmap==='undefined')return;
+  const sources=new Map<ImageBitmap,Set<T.Texture>>();
+  scene.traverse(part=>{
+    if(!(part instanceof T.Mesh))return;
+    for(const material of Array.isArray(part.material)?part.material:[part.material]){
+      for(const map of residentMaps(material)){
+        const image=map?.image;
+        if(!map||!(image instanceof ImageBitmap)||Math.max(image.width,image.height)<=maxSize)continue;
+        const maps=sources.get(image)??new Set<T.Texture>();
+        maps.add(map);sources.set(image,maps);
+      }
+    }
+  });
+  await Promise.all(Array.from(sources,async ([image,maps])=>{
+    const scale=maxSize/Math.max(image.width,image.height);
+    const resized=await createImageBitmap(image,{
+      resizeWidth:Math.max(1,Math.round(image.width*scale)),resizeHeight:Math.max(1,Math.round(image.height*scale)),
+      resizeQuality:'high',premultiplyAlpha:'none',colorSpaceConversion:'none'
+    }).catch(()=>undefined);
+    if(!resized)return;
+    for(const map of maps){map.image=resized;map.needsUpdate=true;}
+    image.close();
+  }));
+}
+
 function releaseShopper(model:GLTF){
   const materials=new Set<T.Material>(),skeletons=new Set<T.Skeleton>();
   model.scene.traverse(part=>{
@@ -37,11 +69,7 @@ function releaseShopper(model:GLTF){
   });
   const maps=new Set<T.Texture>();
   for(const material of materials){
-    if(material instanceof T.MeshStandardMaterial){
-      for(const map of [material.map,material.normalMap,material.roughnessMap,material.metalnessMap,material.aoMap]){
-        if(map)maps.add(map);
-      }
-    }
+    for(const map of residentMaps(material))if(map)maps.add(map);
     material.dispose();
   }
   for(const map of maps){
@@ -51,32 +79,50 @@ function releaseShopper(model:GLTF){
   for(const skeleton of skeletons)skeleton.dispose();
 }
 
+type FigureFile={asset:Promise<GLTF|undefined>;users:number};
+
 function figures(){
-  const files=new Map<string,{asset:Promise<GLTF>;users:number}>();
+  const files=new Map<string,FigureFile>();
   const loader=new GLTFLoader();
+  const coarse=matchMedia('(pointer: coarse)').matches,retained=coarse?6:12;
+  let queue=Promise.resolve(),closed=false;
+  async function load(path:string){
+    const model=await loader.loadAsync('/city/residents/'+path);
+    await fitResidentTextures(model.scene,coarse?512:1024);
+    return model;
+  }
+  function releaseAsset(asset:Promise<GLTF|undefined>){
+    void asset.then(model=>{if(model)releaseShopper(model);},()=>{});
+  }
   function trim(){
     const idle=[...files].filter(([,file])=>file.users===0);
-    for(const [name,file] of idle.slice(0,Math.max(0,idle.length-4))){
-      files.delete(name);file.asset.then(releaseShopper,()=>{});
+    for(const [name,file] of idle.slice(0,Math.max(0,idle.length-retained))){
+      files.delete(name);releaseAsset(file.asset);
     }
   }
   return {
     acquire(path:string){
-      let file=files.get(path);
-      if(!file){
-        file={asset:loader.loadAsync('/city/residents/'+path),users:0};
-        files.set(path,file);
-        const current=file;
-        file.asset.catch(()=>{if(files.get(path)===current)files.delete(path);});
+      const cached=files.get(path);
+      let file:FigureFile;
+      if(cached)file=cached;
+      else{
+        const asset:Promise<GLTF|undefined>=queue.then(()=>closed||current.users===0?undefined:load(path));
+        const current:FigureFile={asset,users:0};
+        const forget=()=>{if(files.get(path)===current)files.delete(path);};
+        queue=asset.then(model=>{if(!model)forget();},forget);
+        file=current;
       }
+      files.delete(path);files.set(path,file);
       file.users++;
       return {asset:file.asset,release(){file.users--;trim();}};
     },
-    dispose(){for(const file of files.values())file.asset.then(releaseShopper,()=>{});files.clear();}
+    dispose(){closed=true;for(const file of files.values())releaseAsset(file.asset);files.clear();}
   };
 }
 
-function shopperFigure(home:ResidentHome,assets:ReturnType<typeof figures>,redraw:()=>void) {
+type PrepareFigure=(model:T.Object3D)=>Promise<unknown>|undefined;
+
+function shopperFigure(home:ResidentHome,assets:ReturnType<typeof figures>,redraw:()=>void,prepare?:PrepareFigure) {
   const root=new T.Group();
   root.name=home.resident;root.visible=false;root.scale.setScalar(shopperScale);
   if(!home.life.tomas && !home.life.model)root.scale.multiplyScalar(.975+(hashPage(home.resident+'/height')%6)/100);
@@ -91,8 +137,8 @@ function shopperFigure(home:ResidentHome,assets:ReturnType<typeof figures>,redra
   const fabric=new Map<T.Material,T.MeshStandardMaterial>();
   const workPose=lifeStories.find(s=>s.key===home.life.family)?.workPose;
   const file=assets.acquire(home.life.model ?? 'market-shopper.glb');
-  file.asset.then(source=>{
-    if(disposed)return;
+  file.asset.then(async source=>{
+    if(disposed||!source)return;
     const loaded={...source,scene:cloneRig(source.scene) as T.Group};
     model=loaded;
     loaded.scene.traverse(part=>{
@@ -113,6 +159,8 @@ function shopperFigure(home:ResidentHome,assets:ReturnType<typeof figures>,redra
       };
       part.material=Array.isArray(part.material)?part.material.map(dyed):dyed(part.material);
     });
+    await prepare?.(loaded.scene);
+    if(disposed)return;
     resting=overlookPose(loaded.scene,hashPage(home.resident));
     root.add(loaded.scene);
     head=loaded.scene.getObjectByName('Head');
@@ -203,7 +251,7 @@ function routeByDoor(lot:WaterfrontLot,street:T.Vector3[],front?:ShopFront) {
   return path.getLength()>.05?path:undefined;
 }
 
-export function createHarborResidents(redraw:()=>void,ground:(x:number,z:number)=>number) {
+export function createHarborResidents(redraw:()=>void,ground:(x:number,z:number)=>number,prepare?:PrepareFigure) {
   const layer=new T.Group();layer.name='Harbor residents';
   const actors=new Map<string,ReturnType<typeof shopperFigure>>();
   const assets=figures();
@@ -304,7 +352,7 @@ export function createHarborResidents(redraw:()=>void,ground:(x:number,z:number)
       const selected=new Set(nearest.slice(0,matchMedia('(pointer: coarse)').matches?12:24).map(p=>p.route.home.resident));
       for(const [id,actor] of actors)if(!selected.has(id)){actor.root.removeFromParent();actor.dispose();actors.delete(id);changed=true;}
       for(const id of selected)if(!actors.has(id)){
-        const actor=shopperFigure(routes.get(id)!.home,assets,()=>{shadowDirty=true;redraw();});
+        const actor=shopperFigure(routes.get(id)!.home,assets,()=>{shadowDirty=true;redraw();},prepare);
         actors.set(id,actor);layer.add(actor.root);changed=true;
       }
     }

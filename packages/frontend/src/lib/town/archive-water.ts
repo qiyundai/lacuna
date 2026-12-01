@@ -51,11 +51,8 @@ function catchBasin(radius:number,optics:ArchiveWaterOptics,uniforms:FlowUniform
       float resolved=1.-smoothstep(.075,.24,footprint);
       slope+=outward*chop*runoff*.095*exp(-reach*.48)*resolved;
       vec3 normal=normalize(vec3(slope.x,1.,slope.y));
-      vec2 uv=vUv.xy/vUv.w;
       vec3 bend=mat3(viewMatrix)*(reflect(-eye,normal)-reflect(-eye,vec3(0.,1.,0.)));
-      vec2 distorted=clamp(uv+bend.xy*.079,.001,.999);
-      vec3 reflected=reflectionEnabled>.5?texture2D(tDiffuse,distorted).rgb:
-        mix(vec3(.018,.027,.041),vec3(.23,.31,.33),day);
+      vec3 reflected=reflectionColor(tDiffuse,vUv,bend.xy*.079,mix(vec3(.018,.027,.041),vec3(.23,.31,.33),day),reflectionEnabled);
       vec3 bottom=mix(vec3(.14,.20,.16),vec3(.018,.064,.067),poolDepth);
       float flicker=texture2D(slopes,basinPoint*1.14+time*vec2(-.12,.19)).g;
       bottom*=mix(vec3(.23,.34,.48),vec3(.78,.94,.93),day);

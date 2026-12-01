@@ -4,16 +4,12 @@ import type { ModelTools, Pigment } from './model-workshop.js';
 import type { RiverVenue } from './architecture-catalog.js';
 
 function steppedGable(p:ModelTools,span:number,rise:number) {
-  const outline=new T.Shape();
-  outline.moveTo(-span/2,0);
+  const step=span/7;
   for(let i=0;i<7;i++){
-    const x=span*(i/7-.5),h=.25+rise*(1-Math.abs(i-3)/3);
-    outline.lineTo(x,h);
-    outline.lineTo(x+span/7,h);
-    p.box('lintel',x+span/14,h+.035,0,span/7+.06,.085,.21);
+    const x=(i-3)*step,h=.25+rise*(1-Math.abs(i-3)/3);
+    p.box('oxblood',x,h/2,-.01,step,h,.14);
+    p.box('lintel',x,h+.035,0,step+.06,.085,.21);
   }
-  outline.lineTo(span/2,0);outline.closePath();
-  p.relief('oxblood',outline,.14,0,0,-.08);
   const book=new T.Shape();book.moveTo(0,0);book.quadraticCurveTo(-.16,.10,-.35,.07);
   book.lineTo(-.35,.38);book.quadraticCurveTo(-.12,.42,0,.29);book.quadraticCurveTo(.15,.41,.35,.38);
   book.lineTo(.35,.07);book.quadraticCurveTo(.16,.10,0,0);
