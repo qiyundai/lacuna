@@ -136,6 +136,18 @@ export function createBayAtmosphere(renderer:T.WebGLRenderer,scene:T.Scene,camer
   composer.addPass(combine);if(hdr)composer.addPass(bloom);composer.addPass(output);
   return {
     invalidateRooms:windows.invalidate,
+    prepare(object:T.Object3D=scene){
+      if(!renderer.extensions.has('KHR_parallel_shader_compile'))return;
+      const target=renderer.getRenderTarget();
+      try{
+        renderer.setRenderTarget(beauty);
+        const materials=renderer.compileAsync(object,camera,scene);
+        if(object!==scene)return materials;
+        renderer.setRenderTarget(vapor);
+        return Promise.all([materials,renderer.compileAsync(mist.cloud,camera)]);
+      }
+      finally{renderer.setRenderTarget(target);}
+    },
     resize(w:number,h:number){
       const dpr=renderer.getPixelRatio();
       if(pollen)pollen.uniforms.pixelRatio.value=dpr;

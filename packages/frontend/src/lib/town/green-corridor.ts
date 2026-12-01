@@ -168,16 +168,21 @@ function wallGeometry(side:number){
   const g=new T.BufferGeometry();g.setIndex(idx);g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.computeVertexNormals();return g;
 }
 
-export async function createGreenCorridor(heath:T.Texture,trees:T.Group[],lighting:ValleyLighting,paint?:Gouache,afterglow=false){
-  const {snowCover}=lighting;
-  const root=new T.Group(),owned:T.BufferGeometry[]=[],textures:T.Texture[]=[];
+export function loadCorridorTextures(){
   const loader=new T.TextureLoader();
   const load=(name:string,anisotropy=4)=>loader.loadAsync('/city/materials/'+name+'.webp').then(t=>{
-    t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=anisotropy;textures.push(t);return t;
+    t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=anisotropy;return t;
   }).catch(()=>null);
-  const [moss,normal,canopy,sprays,grassFibres,stone,stoneNormal]=await Promise.all([
+  return Promise.all([
     load('wall-moss'),load('wall-moss-normal'),load('woodland-canopy'),load('moss-leaf-sprays'),load('meadow-fibres',8),load('valley-stone'),load('valley-stone-normal')
-  ]);
+  ] as const);
+}
+
+export function createGreenCorridor(heath:T.Texture,trees:T.Group[],lighting:ValleyLighting,
+  textures:Awaited<ReturnType<typeof loadCorridorTextures>>,paint?:Gouache,afterglow=false){
+  const {snowCover}=lighting;
+  const root=new T.Group(),owned:T.BufferGeometry[]=[];
+  const [moss,normal,canopy,sprays,grassFibres,stone,stoneNormal]=textures;
   const eye=new T.Vector3();
   const driftTime={value:0};
   const walls=wallMaterial(moss??heath,normal??heath,canopy??heath,driftTime,lighting);
@@ -265,21 +270,21 @@ export async function createGreenCorridor(heath:T.Texture,trees:T.Group[],lighti
   const west=add(wallGeometry(-1),walls),east=add(wallGeometry(1),walls);
   const bounds={west:axis-wallHalfWidth,east:axis+wallHalfWidth};
   let detailNear=valleyOrigin.z-72,detailFar=valleyOrigin.z+72,extent=-farEnd;
-  let cityLength=144,surface=corridorFloor(detailNear,detailFar,extent,cityLength);
-  const paving=add(surface.geometry,floor);paving.receiveShadow=true;
+  let cityLength=144,surface:ReturnType<typeof corridorFloor>|undefined;
+  const paving=new T.Mesh(undefined,floor);paving.receiveShadow=true;root.add(paving);
   let terrainDetail='';
   function followRiver(start:number,end:number,cityEnd:number,detailCenters:readonly number[]=[]){
     const near=valleyOrigin.z-end-16,far=valleyOrigin.z-start+16,length=Math.max(-farEnd,cityEnd+2200);
     const detail=detailCenters.join('/');
-    if(detailNear===near&&detailFar===far&&extent===length&&cityLength===cityEnd&&terrainDetail===detail)return;
+    if(surface&&detailNear===near&&detailFar===far&&extent===length&&cityLength===cityEnd&&terrainDetail===detail)return;
     terrainDetail=detail;
     detailNear=near;detailFar=far;extent=length;cityLength=cityEnd;
     west.scale.z=east.scale.z=length/-farEnd;
     const old=paving.geometry;
     surface=corridorFloor(near,far,length,cityLength,detailCenters);paving.geometry=surface.geometry;
-    grass.clear();forest.clear();distant.clear();understory.clear();owned[owned.indexOf(old)]=paving.geometry;old.dispose();
+    grass.clear();forest.clear();distant.clear();understory.clear();old.dispose();
   }
-  const ground=(x:number,z:number)=>surface.height(x,z);
+  const ground=(x:number,z:number)=>surface?.height(x,z)??overlookHeight(x,z);
   let clearing:((station:number,across:number)=>boolean)|undefined;
   const coverAt=(x:number,z:number,y:number)=>clearing?.(valleyOrigin.z-z,x-valleyOrigin.x)?0:woodlandAt(x,z,y,cityLength);
   const understory=woodlandFloor(ground,coverAt,bounds.west,bounds.east);
@@ -327,10 +332,16 @@ export async function createGreenCorridor(heath:T.Texture,trees:T.Group[],lighti
   function clearMonumentSites(cleared:(station:number,across:number)=>boolean){
     clearing=cleared;forest.clear();distant.clear();understory.clear();grass.clear();
   }
-  return {root,mist,bounds,ground,coverAt,clearMonumentSites,flocks:gulls.positions,plant,followRiver,gradeTown(grade:(x:number,z:number,y:number)=>number,exposure:(x:number,z:number,height:number)=>number){surface.gradeTown(grade,exposure);},get far(){return extent+2300;},tick(t:number,camera:T.Vector3,windTime=t){
-    driftTime.value=windTime;eye.copy(camera);understory.view(eye.z);grass.view(eye);forest.view(eye);distant.view(eye);gulls.tick(t,camera.z);mist.tick(t,camera.z);
+  return {root,mist,bounds,ground,coverAt,clearMonumentSites,flocks:gulls.positions,plant,followRiver,gradeTown(grade:(x:number,z:number,y:number)=>number,exposure:(x:number,z:number,height:number)=>number){surface?.gradeTown(grade,exposure);},get far(){return extent+2300;},tick(t:number,camera:T.Vector3,windTime=t){
+    driftTime.value=windTime;eye.copy(camera);
+    const shadePending=understory.view(eye.z,performance.now()+2);
+    const grassPending=grass.view(eye,performance.now()+1);
+    const forestPending=forest.view(eye,performance.now()+2);
+    const crownsPending=distant.view(eye,performance.now()+2);
+    gulls.tick(t,camera.z);mist.tick(t,camera.z);
+    return shadePending||grassPending||forestPending||crownsPending;
   },dispose(){
     understory.dispose();grass.dispose();forest.clear();distant.dispose();gulls.dispose();mist.dispose();
-    for(const g of owned)g.dispose();for(const tex of textures)tex.dispose();walls.dispose();floor.dispose();
+    paving.geometry.dispose();for(const g of owned)g.dispose();for(const tex of textures)tex?.dispose();walls.dispose();floor.dispose();
   }};
 }

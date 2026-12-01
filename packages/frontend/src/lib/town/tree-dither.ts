@@ -1,6 +1,6 @@
 import * as T from 'three';
 
-export const boughStart=112,boughEnd=188;
+export const boughStart=56,boughEnd=100;
 export const farCrownStart=480,farCrownEnd=740,woodlandEnd=2370;
 export const fullDetailEnd=1.24,reducedDetailStart=.76;
 

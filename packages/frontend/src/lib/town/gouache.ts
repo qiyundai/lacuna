@@ -1,20 +1,20 @@
 import * as T from 'three';
 
 export async function loadGouache() {
-  try {
-    const loader = new T.TextureLoader();
-    const strokes = await loader.loadAsync('/city/materials/gouache.webp');
-    const relief = await loader.loadAsync('/city/materials/coast-relief.webp').catch(() => undefined);
-    strokes.wrapS = strokes.wrapT = T.RepeatWrapping;
-    strokes.anisotropy = 4;
-    if (relief) {
-      relief.wrapS = relief.wrapT = T.RepeatWrapping;
-      relief.anisotropy = 4;
-    }
-    return {strokes, relief, coverage: {value: 1}, dispose() {strokes.dispose(); relief?.dispose();}};
-  } catch {
+  const loader = new T.TextureLoader();
+  const [strokes,relief]=await Promise.all(['gouache','coast-relief'].map(name=>
+    loader.loadAsync('/city/materials/'+name+'.webp').catch(()=>undefined)));
+  if(!strokes){
+    relief?.dispose();
     return undefined;
   }
+  strokes.wrapS=strokes.wrapT=T.RepeatWrapping;
+  strokes.anisotropy=4;
+  if(relief){
+    relief.wrapS=relief.wrapT=T.RepeatWrapping;
+    relief.anisotropy=4;
+  }
+  return {strokes,relief,coverage:{value:1},dispose(){strokes.dispose();relief?.dispose();}};
 }
 
 export type Gouache = NonNullable<Awaited<ReturnType<typeof loadGouache>>>;

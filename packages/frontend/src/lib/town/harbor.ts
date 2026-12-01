@@ -16,7 +16,7 @@ import { constrainValleyView } from './valley-camera.js';
 import * as T from 'three';
 import { cityPageMarkers, type CityParcel, type PageMarker } from './city-page-markers.js';
 import { valleyInput } from './valley-input.js';
-import { createGreenCorridor, overlookHeight } from './green-corridor.js';
+import { createGreenCorridor, loadCorridorTextures, overlookHeight } from './green-corridor.js';
 import { bankEdge, inValley, overlookCrest, valleyOrigin,riverWidth } from './valley-river.js';
 import { createBayWater } from './bay-water.js';
 import { createBayAtmosphere } from './bay-atmosphere.js';
@@ -156,11 +156,11 @@ function streetDeck(shop:Workshop,points:T.Vector3[]){
   const mesh=new T.Mesh(g,[shop.materials.ashlar,shop.materials.gravel]);mesh.receiveShadow=true;mesh.castShadow=true;return mesh;
 }
 export type ValleyView='City'|'Overlook';
-export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=>void,afterglow=false,onMarkers?:(markers:PageMarker[])=>void,fixedHour?:number,onResident?:(visit?:ResidentVisit)=>void,onMeet?:(id:string)=>void,lightBudget:LightBudget=lightBudgets.standard,weatherPreview?:WeatherPreview){
+export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=>void,afterglow=false,onMarkers?:(markers:PageMarker[])=>void,fixedHour?:number,onResident?:(visit?:ResidentVisit)=>void,onMeet?:(id:string)=>void,lightBudget:LightBudget=lightBudgets.standard,weatherPreview?:WeatherPreview,onReady?:()=>void){
   const wind={value:0};
   let weather=valleyWeatherAt(Date.now(),weatherPreview);
   const overcast={value:weather.overcast}, rain={value:weather.rain}, snowCover={value:weather.snowCover};
-  const [shop,gardens,furniture]=await Promise.all([harborWorkshop(wind,snowCover),loadGardenPlants(wind),loadJournalFurniture(wind)]);
+  const [shop,gardens,furniture,corridorTextures]=await Promise.all([harborWorkshop(wind,snowCover),loadGardenPlants(wind),loadJournalFurniture(wind),loadCorridorTextures()]);
   const courts=courtTemplates(shop,gardens.props);
   const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
   const scene=new T.Scene();
@@ -169,7 +169,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   const dayFog=new T.Color('#66827f'),nightFog=new T.Color('#38384f'),duskFog=new T.Color('#a77c88');
   const coatSnow=snowOnMeshes(snowCover);
   const world=createBayWorld(scene,afterglow,overcast,snowCover);
-  const valley=await createGreenCorridor(shop.materials.heath.map!,shop.treeModels,world.lighting,shop.paint,afterglow);
+  const valley=createGreenCorridor(shop.materials.heath.map!,shop.treeModels,world.lighting,corridorTextures,shop.paint,afterglow);
   renderer.localClippingEnabled=true;
   const pixelRatioCap=matchMedia('(pointer: coarse)').matches?1.3:1.65;
   renderer.setPixelRatio(Math.min(devicePixelRatio,pixelRatioCap));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
@@ -191,7 +191,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   const target=new T.Vector3();
   const scenery=new T.Group(),structures=new T.Group(),paths=new T.Group(),travel=new T.Group();
   city.add(scenery,structures,paths,travel);
-  const residents=createHarborResidents(schedule,valley.ground);
+  const residents=createHarborResidents(schedule,valley.ground,atmosphere.prepare);
   function routineTime(){
     if(fixedHour!==undefined)return fixedHour*3600+time;
     const now=new Date();
@@ -239,6 +239,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   let roomAge=0;
   const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
   let frame=0,paused=false,skipped=false,dead=false,last=0,time=afterglow?133:0,framed=false,inspected=false;
+  let planReady=false,firstFrame=true,warmup:'pending'|'compiling'|'ready'='pending';
   let lastShadowTime = -Infinity;
   let residentShadowPending=false;
   const shadowEye=new T.Vector3(Infinity,0,0);
@@ -329,9 +330,13 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
     camera.lookAt(target);camera.updateMatrixWorld();
     checkedEye.copy(camera.position);checkedTarget.copy(target);
   }
-  function schedule(){if(!frame&&!dead&&!document.hidden&&!skipped)frame=requestAnimationFrame(draw);}
+  function schedule(){if(planReady&&!frame&&!dead&&!document.hidden&&!skipped)frame=requestAnimationFrame(draw);}
   function draw(now:number){
     frame=0;if(dead||document.hidden||skipped)return;
+    if(warmup==='compiling'){
+      if(valley.tick(time,camera.position,shop.breezeTime.value))schedule();
+      return;
+    }
     if(!paused&&!framing&&!input.active()&&last&&now-last<30){schedule();return;}
     const dt=last?Math.min(.1,(now-last)/1000):0;last=now;if(!paused)time+=dt;
     input.step(now,following?2.5:7);
@@ -352,7 +357,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
     }
     constrainCamera();
     const centerInlet=T.MathUtils.clamp(Math.floor((valleyOrigin.z-target.z+72)/144),plan.start/1800,plan.end/1800-1);
-    if(inspected&&!framing&&centerInlet!==loadedInlet)update(plan,undefined,centerInlet);
+    if(inspected&&!framing&&Math.abs(centerInlet-loadedInlet)>1)update(plan,undefined,centerInlet);
     if(roomHighlight.visible && !framing){
       roomAge+=dt;
       const progress=paused||motionPreference.matches?1:Math.min(1,roomAge/.9);
@@ -368,7 +373,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         construction=undefined;
         atmosphere.invalidateRooms();
       }
-      if (!construction || time-lastShadowTime>.10) renderer.shadowMap.needsUpdate=true;
+      if (!construction || time-lastShadowTime>.16) renderer.shadowMap.needsUpdate=true;
     }
     beam.rotation.y=-Math.PI*.5+Math.sin(time*.18)*1.20;
     for(const [i,{boat,course,phase,wake}] of fleet.entries()){
@@ -431,25 +436,37 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
     city.worldToLocal(localEye.copy(camera.position));meadow?.view();
     residentProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(city.matrixWorld);
     residentFrustum.setFromProjectionMatrix(residentProjection);
-    if(residents.update(routineTime(),Date.now()/1000,localEye,residentFrustum,following))residentShadowPending=true;
+    if(!firstFrame && residents.update(routineTime(),Date.now()/1000,localEye,residentFrustum,following))residentShadowPending=true;
     const shadowAge=time-lastShadowTime;
-    if ((residentShadowPending && (paused || shadowAge>=.16)) || shadowEye.distanceToSquared(camera.position)>2.25
+    if (((paused || shadowAge>=.16) && (residentShadowPending || shadowEye.distanceToSquared(camera.position)>2.25))
       || shadowAge>=(movingMonumentNear() && !paused ? .45 : 3)) renderer.shadowMap.needsUpdate=true;
+    const visit=following?residents.visit(following):undefined;
+    if(visit?.life!==lastVisit?.life || visit?.task!==lastVisit?.task || visit?.stops!==lastVisit?.stops){
+      lastVisit=visit;onResident?.(visit);
+    }
+    const vegetationPending=valley.tick(time,camera.position,shop.breezeTime.value);sea.clock.value=time;
+    if(warmup==='pending'){
+      const preparation=atmosphere.prepare();
+      if(preparation){
+        warmup='compiling';
+        const resume=()=>{warmup='ready';last=0;schedule();};
+        void preparation.then(resume,resume);
+        if(vegetationPending)schedule();
+        return;
+      }
+      warmup='ready';
+    }
     if(renderer.shadowMap.needsUpdate){
       lastShadowTime=time;
       shadowEye.copy(camera.position);
       residentShadowPending=false;
     }
-    const visit=following?residents.visit(following):undefined;
-    if(visit?.life!==lastVisit?.life || visit?.task!==lastVisit?.task || visit?.stops!==lastVisit?.stops){
-      lastVisit=visit;onResident?.(visit);
-    }
-    valley.tick(time,camera.position,shop.breezeTime.value);sea.clock.value=time;
     const fadingBeams=atmosphere.render(time,rooms.sources,light,dt,construction?hashPage(construction.site.id):undefined);
     sound?.update(camera,light.daylight,paused,soundPlaces,soundFerries,valley.flocks,valley.ground,valley.coverAt);
     const selected=selectedPage?plan.addresses.get(selectedPage):undefined;
     if(onMarkers && !atOverlook)pageTargets.update(selected??plan.latest,selected?selectedPage:undefined);
-    if(!paused||framing||input.active()||fadingSurfaces||fadingBeams)schedule();
+    if(!paused||firstFrame||vegetationPending||framing||input.active()||fadingSurfaces||fadingBeams)schedule();
+    if(firstFrame){firstFrame=false;onReady?.();}
   }
   function movingMonumentNear(){
     const station=valleyOrigin.z-target.z;
@@ -791,7 +808,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         if(!framed||Math.abs(screen.x)>.80||Math.abs(screen.y)>.64||screen.z>1||screen.z< -1)fit(true);
       }else if(!inspected)fit();
     }
-    framed=next.sites.length>0;schedule();
+    framed=next.sites.length>0;planReady=true;schedule();
   }
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;

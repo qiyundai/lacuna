@@ -511,7 +511,7 @@ test('oversized photo saves and offline merges retain each existing encrypted co
   assert.equal(recovery.read().entries[0].id, thought(2).entry_id);
 });
 
-test('release headers allow the configured encrypted sync endpoint and keep other connections same-origin', async t=>{
+test('release headers limit connections to the app, local blobs, and the configured encrypted sync endpoint', async t=>{
   const directory=await mkdtemp(resolve('.test-output/headers-'));
   t.after(()=>rm(directory,{recursive:true,force:true}));
   const script=resolve('packages/frontend/build-headers.mjs');
@@ -520,9 +520,9 @@ test('release headers allow the configured encrypted sync endpoint and keep othe
   await writeFile(resolve(directory,'index.html'),'<script>start()</script>');
   const headers=resolve(directory,'_headers');
   for(const [setting,expected] of [
-    [undefined,"'self' https://lacuna-api.pianoquin4126.workers.dev/journal-sync"],
-    ['https://sync.example/api',"'self' https://sync.example/api/journal-sync"],
-    ['/api',"'self'"]
+    [undefined,"'self' blob: https://lacuna-api.pianoquin4126.workers.dev/journal-sync"],
+    ['https://sync.example/api',"'self' blob: https://sync.example/api/journal-sync"],
+    ['/api',"'self' blob:"]
   ]){
     if(setting) await writeFile(resolve(directory,'.env.production'),'VITE_API_URL='+setting);
     await writeFile(headers,'/*\n  Cache-Control: no-store\n');
@@ -1513,6 +1513,7 @@ test('ground trees preserve their planting transform as the camera moves through
   const T=await import('three');
   const {treeMeshes}=await import('../packages/frontend/src/lib/town/corridor-vegetation.ts');
   const {distantTreeGeometry}=await import('../packages/frontend/src/lib/town/tree-batches.ts');
+  const {boughEnd}=await import('../packages/frontend/src/lib/town/tree-dither.ts');
   const full=new T.BoxGeometry(),reduced=new T.TetrahedronGeometry(),material=new T.MeshStandardMaterial();
   const model=new T.Group();model.add(new T.Mesh(full,material));model.updateMatrixWorld();
   distantTreeGeometry.set(full,reduced);
@@ -1525,10 +1526,10 @@ test('ground trees preserve their planting transform as the camera moves through
     const matrix=new T.Matrix4();mesh.getMatrixAt(0,matrix);matrix.premultiply(mesh.matrixWorld);
     const expected=new T.Matrix4().makeRotationY(.62).scale(new T.Vector3(4.55,5,4.55)).setPosition(1,2,3);
     assert.ok(matrix.elements.every((n,i)=>Math.abs(n-expected.elements[i])<.00001));
-    for(const z of [3,55,90,164,190,192,500,1800]){
+    for(const z of [3,55,90,boughEnd+2,boughEnd+4,500,1800]){
       camera.position.set(1,2,z);camera.updateMatrixWorld();lod.update(camera);
       assert.equal(mesh.visible,z===3);
-      assert.equal(lod.children.filter(child=>child.visible).length,z<=190?1:0);
+      assert.equal(lod.children.filter(child=>child.visible).length,z-3<boughEnd?1:0);
     }
   }finally{
     adaptive.traverse(o=>{if(o.isInstancedMesh)o.dispose();});
