@@ -22,7 +22,7 @@ import { createBayWater } from './bay-water.js';
 import { createBayAtmosphere } from './bay-atmosphere.js';
 import { harborWorkshop, landHeight, shoreline, siteHeading, sitePoint, mooring, isWorkplace, type Workshop } from './harbor-workshop.js';
 import { isRiverVenue } from './architecture-catalog.js';
-import { buildingArrival } from './building-arrival.js';
+import { createBuildingArrival } from './building-arrival.js';
 import { bridgeApproach, pavedRun, railClearance, doorRoute, connectDoors, hillsidePassage, neighborhoodPassages, placeLot, streetFurniture, streetLine, streetSide, streetWidth } from './harbor-streets.js';
 import { courtTemplates, cutBuildingPlots, gardenClearance, landscapeWaterfront, loadGardenPlants } from './waterfront-gardens.js';
 import { createBayWorld } from './bay-world.js';
@@ -99,6 +99,15 @@ function releaseInstances(group:T.Object3D){
     else if(o instanceof T.Mesh && o.geometry instanceof T.InstancedBufferGeometry)o.geometry.dispose();
   });group.clear();
 }
+function releasePaths(group:T.Group){
+  for(const part of group.children)if(part instanceof T.Mesh)part.geometry.dispose();
+  group.clear();
+}
+function finishWork<Result>(work:Generator<void,Result>){
+  let step=work.next();
+  while(!step.done)step=work.next();
+  return step.value;
+}
 const shoreRows=181;
 function meadowSurface(left:number,right:number){
   const positions:number[]=[],indices:number[]=[],habitat:number[]=[];
@@ -170,7 +179,6 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   const coatSnow=snowOnMeshes(snowCover);
   const world=createBayWorld(scene,afterglow,overcast,snowCover);
   const valley=createGreenCorridor(shop.materials.heath.map!,shop.treeModels,world.lighting,corridorTextures,shop.paint,afterglow);
-  renderer.localClippingEnabled=true;
   const pixelRatioCap=matchMedia('(pointer: coarse)').matches?1.3:1.65;
   renderer.setPixelRatio(Math.min(devicePixelRatio,pixelRatioCap));renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
   renderer.shadowMap.autoUpdate=false;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.08;
@@ -180,16 +188,19 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   scene.fog=new T.FogExp2('#66827f',.00014);
   const hdr=renderer.extensions.has('EXT_color_buffer_float');
   const sea=createBayWater(world.sunDirection,world.sun,hdr,afterglow,world.daylight,rain,overcast),water=sea.water;
-  const atmosphere=createBayAtmosphere(renderer,scene,camera,world.sun,world.sunDirection,valley.mist,afterglow,world.daylight,lightBudget.beams,overcast);
+  const arrivals=createBuildingArrival(world.daylight);
+  const atmosphere=createBayAtmosphere(renderer,scene,camera,world.sun,world.sunDirection,valley.mist,afterglow,world.daylight,lightBudget.beams,overcast,arrivals.halo);
   scene.add(water,valley.root);
   const city=new T.Group();city.position.set(valleyOrigin.x,0,valleyOrigin.z);city.rotation.y=Math.PI/2;scene.add(city);
+  city.add(arrivals.warmup);
   const naturalGround=(station:number,across:number)=>overlookHeight(valleyOrigin.x+across,valleyOrigin.z-station);
   const monuments=cityMonuments(shop,naturalGround,{snowCover,water:{slopes:sea.slopes,sunDirection:world.sunDirection,hdr}});
   const monumentLights=monumentLightPool(scene,lightBudget.points);
   city.add(monuments.root);
   const localEye=new T.Vector3();
   const target=new T.Vector3();
-  const scenery=new T.Group(),structures=new T.Group(),paths=new T.Group(),travel=new T.Group();
+  const scenery=new T.Group(),travel=new T.Group();
+  let structures=new T.Group(),paths=new T.Group();
   city.add(scenery,structures,paths,travel);
   const residents=createHarborResidents(schedule,valley.ground,atmosphere.prepare);
   function routineTime(){
@@ -223,12 +234,33 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   type HarborPlan = Coast & {details?: CityDetails; homes?:ResidentHome[]};
   let rangeKey='',plan:HarborPlan={sites:[],addresses:new Map(),rooms:new Map(),neighborhoods:new Map(),ports:[],service:0,start:0,end:1800};
   let bridge:ReturnType<typeof footbridge>|undefined;
+  type DistrictDraft={paths:T.Group;structures:T.Group;bridge?:typeof bridge};
+  let pendingDistrict:{work:Generator<void,void>;draft:DistrictDraft;savedPage?:string}|undefined;
+  let districtTimer:number|undefined;
   let meadow:ReturnType<typeof createMeadow>|undefined;
   const glows=new T.Points(new T.BufferGeometry(),new T.ShaderMaterial({
     uniforms:{screen:{value:500},strength:{value:0}},transparent:true,depthWrite:false,blending:T.AdditiveBlending,
     vertexShader:'uniform float screen;attribute float radius;void main(){vec4 p=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*p;gl_PointSize=clamp(radius*screen/max(1.,-p.z),2.,76.);}',
     fragmentShader:'uniform float strength;void main(){float r=length(gl_PointCoord-.5)*2.;float a=exp(-5.6*r*r)*(1.-smoothstep(.76,1.,r));gl_FragColor=vec4(1.,.54,.22,a*.40*strength);}'
   }));glows.renderOrder=2;city.add(glows);
+  const arrivalGlows=new T.Points(new T.BufferGeometry(),glows.material);
+  arrivalGlows.renderOrder=glows.renderOrder;
+  function placeGlows(points:T.Points,groups:T.Object3D[]){
+    const positions:number[]=[],radii:number[]=[];
+    const matrix=new T.Matrix4(),position=new T.Vector3(),scale=new T.Vector3();
+    for(const group of groups)group.traverse(item=>{
+      if(!(item instanceof T.InstancedMesh)||item.material!==shop.materials.lamp||item.geometry!==shop.geometries.plinth)return;
+      for(let i=0;i<item.count;i++){
+        item.getMatrixAt(i,matrix);position.setFromMatrixPosition(matrix);scale.setFromMatrixScale(matrix);
+        positions.push(position.x,position.y+.04,position.z);radii.push(scale.x>1?3.45:1.07);
+      }
+    });
+    points.geometry.dispose();
+    points.geometry=new T.BufferGeometry();
+    points.geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    points.geometry.setAttribute('radius',new T.Float32BufferAttribute(radii,1));
+    points.visible=positions.length>0;
+  }
   const roomHighlight=new T.Points(new T.BufferGeometry(),glows.material.clone());
   roomHighlight.geometry.setAttribute('position',new T.Float32BufferAttribute([0,0,0],3));
   roomHighlight.geometry.setAttribute('radius',new T.Float32BufferAttribute([1.6],1));
@@ -244,9 +276,10 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   let residentShadowPending=false;
   const shadowEye=new T.Vector3(Infinity,0,0);
   let focusX=0,loadedInlet=0;
-  let construction: {arrival:ReturnType<typeof buildingArrival>; start:number; site:Site} | undefined;
+  let construction: {arrival:ReturnType<typeof arrivals.start>; start?:number; settledAt?:number; site:Site; unlitAddress?:number} | undefined;
   let framing: {from:T.Vector3; to:T.Vector3; eye:T.Vector3; end:T.Vector3; start:number} | undefined;
-  let beamReady=false,organInWake=false;
+  let viewRevision=0;
+  let beamSite:Site|undefined,organInWake=false;
   let selectedPage:string|undefined;
   let residentLook:T.Vector3|undefined;
   let following:string|undefined,lastVisit:ResidentVisit|undefined;
@@ -260,8 +293,8 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   const parcels:CityParcel[]=[];
   const pageTargets=cityPageMarkers(canvas,camera,city,parcels,markers=>onMarkers?.(markers));
   const v=(x:number,y:number,z:number)=>new T.Vector3(x,y,z);
-  const frontages=new Map<string,ReturnType<typeof buildingFront>>();
-  const roomTargets=new Map<string,T.Vector3>();
+  let frontages=new Map<string,ReturnType<typeof buildingFront>>();
+  let roomTargets=new Map<string,T.Vector3>();
   function cityPose(station:number){
     const visible=plan.sites.map(sitePoint).filter(p=>Math.abs(p.x-station)<90);
     const district=new T.Box3().setFromPoints(visible);
@@ -271,7 +304,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
     const facing=station>145?-1:1;
     return {target:base.clone().add(v(0,3+reach*.14,-4*facing)),eye:base.clone().add(v(.24,.36,facing).multiplyScalar(reach))};
   }
-  function visit(view:ValleyView|'Page',id?:string){
+  function visit(view:ValleyView|'Page',id?:string,wholeBuilding=false){
     pageTargets.invalidate();
     const site=id?plan.addresses.get(id):undefined;
     if(site && Math.abs(Math.floor(site.x/1800)-loadedInlet)>1)update(plan,undefined,Math.floor(site.x/1800));
@@ -280,7 +313,8 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
     if(view==='Overlook')pose=overlookView();
     else if(front){
       const neighbors=parcels.filter(parcel=>parcel.site!==site).map(parcel=>parcel.box);
-      pose=facadeView(front,camera.fov,camera.aspect,id?roomTargets.get(id):undefined,neighbors);
+      const room=id&&!wholeBuilding?roomTargets.get(id):undefined;
+      pose=facadeView(front,camera.fov,camera.aspect,room,neighbors,wholeBuilding ? .76 : undefined);
     }else pose=cityPose(plan.latest?sitePoint(plan.latest).x:0);
     selectedPage=id;
     inspected=true;moveTo(pose,true);
@@ -314,6 +348,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
     moveTo({target:center,eye:center.clone().addScaledVector(destination.direction,reach)},true);
   }
   function moveTo(pose:{eye:T.Vector3;target:T.Vector3},glide:boolean){
+    viewRevision++;
     leaveResident();
     input.reset();
     if(glide&&!paused&&!motionPreference.matches)framing={from:target.clone(),to:pose.target,eye:camera.position.clone(),end:pose.eye,start:performance.now()};
@@ -337,7 +372,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
       if(valley.tick(time,camera.position,shop.breezeTime.value))schedule();
       return;
     }
-    if(!paused&&!framing&&!input.active()&&last&&now-last<30){schedule();return;}
+    if(!paused&&!construction&&!framing&&!input.active()&&last&&now-last<30){schedule();return;}
     const dt=last?Math.min(.1,(now-last)/1000):0;last=now;if(!paused)time+=dt;
     input.step(now,following?2.5:7);
     if (framing) {
@@ -365,15 +400,22 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
       roomHighlight.visible=progress<1;
     }
     if (construction) {
-      const progress=paused||motionPreference.matches?1:Math.min(1,(time-construction.start)/1.85);
-      construction.arrival.sample(progress);
-      if (progress===1) {
-        construction.arrival.finish();
+      const still=paused||motionPreference.matches;
+      construction.start??=now;
+      const progress=still?1:Math.min(1,(now-construction.start)/construction.arrival.duration);
+      if (construction.settledAt===undefined && construction.arrival.sample(progress)) {
+        construction.settledAt=now;
         if(construction.site.kind!=='pines')sound?.settle(inValley(sitePoint(construction.site)));
-        construction=undefined;
+        construction.unlitAddress=undefined;
+        pageTargets.invalidate();
         atmosphere.invalidateRooms();
       }
-      if (!construction || time-lastShadowTime>.16) renderer.shadowMap.needsUpdate=true;
+      if(construction.settledAt!==undefined){
+        const duration=construction.arrival.shadowDuration;
+        const shadow=still||!duration?1:Math.min(1,(now-construction.settledAt)/duration);
+        if(construction.arrival.sampleShadow(shadow))renderer.shadowMap.needsUpdate=true;
+        if(shadow===1)construction=undefined;
+      }
     }
     beam.rotation.y=-Math.PI*.5+Math.sin(time*.18)*1.20;
     for(const [i,{boat,course,phase,wake}] of fleet.entries()){
@@ -438,8 +480,8 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
     residentFrustum.setFromProjectionMatrix(residentProjection);
     if(!firstFrame && residents.update(routineTime(),Date.now()/1000,localEye,residentFrustum,following))residentShadowPending=true;
     const shadowAge=time-lastShadowTime;
-    if (((paused || shadowAge>=.16) && (residentShadowPending || shadowEye.distanceToSquared(camera.position)>2.25))
-      || shadowAge>=(movingMonumentNear() && !paused ? .45 : 3)) renderer.shadowMap.needsUpdate=true;
+    if (!construction && (((paused || shadowAge>=.16) && (residentShadowPending || shadowEye.distanceToSquared(camera.position)>2.25))
+      || shadowAge>=(movingMonumentNear() && !paused ? .45 : 3))) renderer.shadowMap.needsUpdate=true;
     const visit=following?residents.visit(following):undefined;
     if(visit?.life!==lastVisit?.life || visit?.task!==lastVisit?.task || visit?.stops!==lastVisit?.stops){
       lastVisit=visit;onResident?.(visit);
@@ -461,10 +503,10 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
       shadowEye.copy(camera.position);
       residentShadowPending=false;
     }
-    const fadingBeams=atmosphere.render(time,rooms.sources,light,dt,construction?hashPage(construction.site.id):undefined);
+    const fadingBeams=atmosphere.render(time,rooms.sources,light,dt,construction?.unlitAddress);
     sound?.update(camera,light.daylight,paused,soundPlaces,soundFerries,valley.flocks,valley.ground,valley.coverAt);
     const selected=selectedPage?plan.addresses.get(selectedPage):undefined;
-    if(onMarkers && !atOverlook)pageTargets.update(selected??plan.latest,selected?selectedPage:undefined);
+    if(onMarkers && !atOverlook)pageTargets.update(selected??plan.latest,selected?selectedPage:undefined,hiddenAddress());
     if(!paused||firstFrame||vegetationPending||framing||input.active()||fadingSurfaces||fadingBeams)schedule();
     if(firstFrame){firstFrame=false;onReady?.();}
   }
@@ -484,8 +526,12 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
     shop.materials.lamp.emissiveIntensity=2.2*(1-light.daylight);
     glows.material.uniforms.strength!.value=1-light.daylight;
     glows.visible=light.daylight<.999 && (glows.geometry.getAttribute('position')?.count??0)>0;
-    beam.visible=beamReady && light.daylight<.99 && construction?.site.kind!=='beacon';
+    arrivalGlows.visible=light.daylight<.999 && construction?.unlitAddress===undefined && (arrivalGlows.geometry.getAttribute('position')?.count??0)>0;
+    beam.visible=!!beamSite && light.daylight<.99 && beamSite!==hiddenAddress();
     beamMaterial.uniforms.strength!.value=1-light.daylight;
+  }
+  function hiddenAddress(){
+    return construction?.unlitAddress===undefined?undefined:construction.site;
   }
   function fit(glide=false){
     moveTo(cityPose(focusX),glide);
@@ -538,41 +584,84 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
       slot.wake.clear();sea.wakeCounts[i]=0;
     }
   }
+  function abandonDistrict(){
+    clearTimeout(districtTimer);
+    districtTimer=undefined;
+    if(!pendingDistrict)return;
+    const {draft,work}=pendingDistrict;
+    pendingDistrict=undefined;
+    work.return();
+    draft.bridge?.dispose();
+    if(draft.paths!==paths)releasePaths(draft.paths);
+    if(draft.structures!==structures)releaseInstances(draft.structures);
+  }
+  function prepareDistrict(){
+    if(!pendingDistrict)return;
+    const deadline=performance.now()+12;
+    try{
+      do{
+        if(pendingDistrict.work.next().done){
+          pendingDistrict=undefined;
+          districtTimer=undefined;
+          return;
+        }
+      }while(performance.now()<deadline);
+      districtTimer=window.setTimeout(prepareDistrict,0);
+    }catch(error){
+      abandonDistrict();
+      throw error;
+    }
+  }
   function update(next:HarborPlan,savedPage?:string,viewInlet?:number){
+    if(pendingDistrict){
+      if(next===plan&&viewInlet!==undefined)return;
+      savedPage??=pendingDistrict.savedPage;
+      abandonDistrict();
+    }
+    const draft:DistrictDraft={paths:new T.Group(),structures:new T.Group()};
+    const newBuilding=!!savedPage&&!plan.addresses.has(savedPage)&&next.addresses.get(savedPage)?.id===savedPage;
+    const defer=newBuilding&&planReady&&
+      JSON.stringify(next.monumentPlots??[])===JSON.stringify(plan.monumentPlots??[]);
+    const work=rebuildDistrict(next,savedPage,viewInlet,draft,defer);
+    if(defer){
+      pendingDistrict={work,draft,savedPage};
+      districtTimer=window.setTimeout(prepareDistrict,0);
+    }else finishWork(work);
+  }
+  function* rebuildDistrict(next:HarborPlan,savedPage:string|undefined,viewInlet:number|undefined,draft:DistrictDraft,preframe:boolean){
     const previous=plan;
-    pageTargets.invalidate();
+    let savedView=viewRevision,framedArrival=false;
     const savedSite=savedPage && !previous.addresses.has(savedPage)?next.addresses.get(savedPage):undefined;
-    if(savedSite)selectedPage=savedPage;
-    water.forceUpdate=true;
-    plan=next;
-    if(previous!==next)homes=next.homes??[];
-    if(monuments.update(next.monumentPlots??[])){
+    const monumentsChanged=monuments.update(next.monumentPlots??[]);
+    if(monumentsChanged){
       precipitation.shelter(monuments.view('rain-archive')?.group,monuments.view('winter-garden')?.group);
       rangeKey='';
       valley.clearMonumentSites(monuments.cleared);
     }
     const focusSite=savedSite??next.latest;
-    focusX=focusSite?sitePoint(focusSite).x:0;
-    loadedInlet=viewInlet??Math.floor((focusX+72)/144);
-    if(viewInlet!==undefined)focusX=valleyOrigin.z-target.z;
-    const start=Math.max(next.start,(loadedInlet-1)*1800),end=Math.min(next.end,(loadedInlet+2)*1800);
-    if(previous===next && viewInlet!==undefined && rangeKey===(start-900)/12.5+','+(end-900)/12.5){
+    const station=focusSite?sitePoint(focusSite).x:0;
+    const inlet=viewInlet??Math.floor((station+72)/144);
+    const start=Math.max(next.start,(inlet-1)*1800),end=Math.min(next.end,(inlet+2)*1800);
+    const sameRange=rangeKey===(start-900)/12.5+','+(end-900)/12.5&&previous.end===next.end;
+    if(previous===next && viewInlet!==undefined && sameRange){
+      focusX=valleyOrigin.z-target.z;
+      loadedInlet=inlet;
+      pageTargets.invalidate();
+      water.forceUpdate=true;
       sailings(start,end);
       return;
     }
-    roomHighlight.visible=false;
-    construction?.arrival.finish();
-    construction=undefined;
-    refreshTerrain(start,end);releaseInstances(structures);rooms.sources.length=0;rooms.sources.push(...monuments.sources);atmosphere.invalidateRooms();
-    bridge?.dispose();bridge=undefined;
-    frontages.clear();roomTargets.clear();
-    for(const p of paths.children)if(p instanceof T.Mesh)p.geometry.dispose();paths.clear();
+    const nextParcels:CityParcel[]=[],nextSoundPlaces:SoundPlace[]=[];
+    const nextFrontages=new Map<string,ReturnType<typeof buildingFront>>(),nextRoomTargets=new Map<string,T.Vector3>();
+    const mowing:number[]=[];
+    function mow(x:number,z:number,radius:number){mowing.push(x,z,radius);}
     const cluster=new T.Group(),visible=next.sites.filter(s=>s.x>=start&&s.x<end);
     const founded=bridgeStation(next.sites);
     const crossing=founded!==undefined&&visible.some(s=>s.bank===1&&Math.abs(sitePoint(s).x-founded)<13)?founded:undefined;
     const distantQuays:ReturnType<typeof placeLot>[]=[];
     for(const site of next.sites){
       if(site.x>=start && site.x<end)continue;
+      yield;
       const p=sitePoint(site),angle=siteHeading(site,p.x),width=site.width/17;
       if(founded!==undefined&&crossing===undefined&&site.kind==='wharf'&&Math.abs(p.x-founded)<13){
         const quay=placeLot(site,shop.site(site),founded);
@@ -597,19 +686,36 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
       }
       shop.box(cluster,'copper',p.x,p.y+h+.24,p.z,width+.28,.6,4.24).rotation.y=angle;
     }
-    const lots=visible.map(site=>placeLot(site,shop.site(site),crossing));
-    soundPlaces.length=0;
-    for(const {site,model} of lots){
+    const lots:ReturnType<typeof placeLot>[]=[];
+    for(const site of visible){
+      yield;
+      lots.push(placeLot(site,shop.site(site),crossing));
+    }
+    for(const lot of lots){
+      yield;
+      const {site,model}=lot;
+      const box=new T.Box3().setFromObject(model);
+      nextParcels.push({site,box});
+      nextFrontages.set(site.id,buildingFront(lot,box));
       const position=inValley(model.position);
-      if(site.kind==='pines')soundPlaces.push({id:site.id,position,kind:'grove',level:1});
+      if(site.kind==='pines')nextSoundPlaces.push({id:site.id,position,kind:'grove',level:1});
       else if(!site.quiet){
         const dock=site.kind==='wharf'||site.kind==='crane'||site.ferryTerminal;
-        soundPlaces.push({id:site.id,position,kind:dock?'dock':'street',level:site.kind==='market'?.36:.18});
+        nextSoundPlaces.push({id:site.id,position,kind:dock?'dock':'street',level:site.kind==='market'?.36:.18});
+      }
+    }
+    if(preframe&&sameRange&&savedSite&&savedSite.id===savedPage&&savedView===viewRevision&&!paused&&!motionPreference.matches){
+      const front=nextFrontages.get(savedSite.id);
+      if(front){
+        const neighbors=nextParcels.filter(parcel=>parcel.site!==savedSite).map(parcel=>parcel.box);
+        inspected=true;
+        moveTo(facadeView(front,camera.fov,camera.aspect,undefined,neighbors,.76),true);
+        savedView=viewRevision;
+        framedArrival=true;
       }
     }
     const clearance=railClearance(lots);
     const laneOf = (s:Site) => s.kind==='wharf'?3:s.lane;
-    meadow?.clearPaths();
     const reserved=gardenClearance();
     const approaches:T.Vector3[]=[];
     const archive=monuments.view('rain-archive');
@@ -619,6 +725,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
     const streetsByBank=new Map<number,T.Vector3[][]>();
     const walkways:T.Vector3[][]=[],fronts:ShopFront[]=[];
     for(const bank of [0,1] as const){
+      yield;
       const bankLots=lots.filter(lot=>lot.site.bank===bank);
       if(!bankLots.length)continue;
       const archiveLane=archiveDoor && archiveLot?.bank===bank ? Math.min(...bankLots.map(lot=>laneOf(lot.site))) : -1;
@@ -653,9 +760,9 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         const obstructed=bankLots.some(({model,site})=>path.some(p=>
           Math.abs(p.x-model.position.x)<site.width/29 && Math.abs(p.z-model.position.z)<3.4));
         if(!obstructed){
-          paths.add(streetDeck(shop,path));walkways.push(path);
+          draft.paths.add(streetDeck(shop,path));walkways.push(path);
           clearance.opening(path[count-1]!,joint,1);
-          for(const p of path){meadow?.mow(p.x,p.z,.8);reserved.mark(p.x,p.z,1);}
+          for(const p of path){mow(p.x,p.z,.8);reserved.mark(p.x,p.z,1);}
         }
       }
       function connectLanes(a:T.Vector3,b:T.Vector3){
@@ -682,6 +789,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         }
       }
       for(const lot of bankLots){
+        yield;
         const line=streets[laneOf(lot.site)]!;
         for(const exit of lot.gallery){
           const {target}=doorRoute(exit,line);
@@ -690,8 +798,9 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
       }
       for (const line of streets) {
         if (!line.length) continue;
-        for(const q of line){meadow?.mow(q.x,q.z,.78);reserved.mark(q.x,q.z,1.03);}
-        paths.add(streetDeck(shop,line));
+        yield;
+        for(const q of line){mow(q.x,q.z,.78);reserved.mark(q.x,q.z,1.03);}
+        draft.paths.add(streetDeck(shop,line));
         streetFurniture(shop,cluster,line,clearance);
       }
       for(const [inlet,x] of edges) {
@@ -710,30 +819,29 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         const quays=distantQuays.filter(q=>q.site.bank===bank);
         if(!quays.length)continue;
         const street=streetLine(quays,3,[founded-1.5,founded+1.5]);
-        paths.add(streetDeck(shop,street));
+        draft.paths.add(streetDeck(shop,street));
         approaches.push(street.reduce((a,b)=>Math.abs(a.x-founded)<Math.abs(b.x-founded)?a:b));
         for(const quay of quays)connectDoors(shop,cluster,quay,street);
       }
     }
     if(approaches.length===2){
-      bridge=footbridge(approaches[0]!,approaches[1]!,shop.paint);
-      cluster.add(bridge.deck);
+      draft.bridge=footbridge(approaches[0]!,approaches[1]!,shop.paint);
+      cluster.add(draft.bridge.deck);
     }
     function clearWalk(part:T.Object3D){
       if(!(part instanceof T.Mesh)||part.material!==shop.materials.coping)return;
       const radius=part.scale.x*.54;
-      meadow?.mow(part.position.x,part.position.z,radius);reserved.mark(part.position.x,part.position.z,radius+.16);
+      mow(part.position.x,part.position.z,radius);reserved.mark(part.position.x,part.position.z,radius+.16);
     }
-    parcels.length=0;
-    const still=paused||motionPreference.matches;
-    for(const lot of lots) {
+    let arrivalLot:{model:T.Group;site:Site;box:T.Box3;ground:number}|undefined;
+    let newRoomPosition:T.Vector3|undefined;
+    for(const [index,lot] of lots.entries()) {
+      yield;
       const {model,site,doors}=lot;
-      const box=new T.Box3().setFromObject(model);
-      parcels.push({site,box});
-      frontages.set(site.id,buildingFront(lot,box));
+      const box=nextParcels[index]!.box;
       const residents = next.details?.addresses.get(site.id);
       if (residents) furnishAddress(model, residents, furniture, shop, (page, anchor) => {
-        roomTargets.set(page,anchor.localToWorld(v(0,.38,0)));
+        nextRoomTargets.set(page,anchor.localToWorld(v(0,.38,0)));
       });
       const access=new T.Group();
       const entrance=connectDoors(shop,access,lot,streetsByBank.get(site.bank)![laneOf(site)]!,clearance);
@@ -746,7 +854,6 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         }
       }
       access.traverse(clearWalk);
-      model.attach(access);
       const newBuilding=site===savedSite && site.id===savedPage;
       if(site===savedSite && savedPage && !newBuilding){
         const room=next.rooms.get(savedPage);
@@ -755,53 +862,102 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         const lantern=model.getObjectByName('Room lantern '+(site.litAdditions??room));
         const anchor=ledge??lantern;
         if(anchor){
-          const position=anchor.localToWorld(v(0,ledge ? .48 : 0,0));
-          roomHighlight.position.copy(position);
-          roomHighlight.visible=!still;
-          roomHighlight.material.uniforms.strength!.value=0;
-          roomAge=0;
-          roomTargets.set(savedPage,position);
+          newRoomPosition=anchor.localToWorld(v(0,ledge ? .48 : 0,0));
+          nextRoomTargets.set(savedPage,newRoomPosition);
         }
       }
-      if(newBuilding && still && site.kind!=='pines')sound?.settle(inValley(model.position));
-      if(newBuilding && !still) {
-        coatSnow(model);
-        const addition=bake(model,valley.plant,rooms);
-        structures.add(addition);
-        construction={arrival:buildingArrival(addition,model.position.y,Math.min(model.position.y-.65,...doors.map(door=>landHeight(door.exit.x,door.exit.z)))),start:time,site};
-      } else cluster.add(model);
+      if(newBuilding) {
+        cluster.add(access);
+        const ground=Math.min(model.position.y-.65,...doors.map(door=>landHeight(door.exit.x,door.exit.z)));
+        arrivalLot={model,site,box,ground};
+      } else {
+        model.attach(access);
+        cluster.add(model);
+      }
     }
     for(const item of cluster.children)clearWalk(item);
     const grade=cutBuildingPlots(lots,reserved);
-    valley.gradeTown((x,z,height)=>grade(x,z,monuments.grade(x,z,height)),monuments.exposure);checkedEye.x=Infinity;
-    const footprints=parcels.map(parcel=>parcel.box);
+    const footprints=nextParcels.map(parcel=>parcel.box);
     for(const bank of [0,1] as const){
-      landscapeWaterfront(shop,gardens.plants,courts,next.neighborhoods,bank,(start-900)/12.5-80,(end-900)/12.5+80,
-        lots.filter(lot=>lot.site.bank===bank),streetsByBank.get(bank)??[],reserved,grade,footprints,paths,cluster,structures,(x,z,r)=>meadow?.mow(x,z,r),
+      yield* landscapeWaterfront(shop,gardens.plants,courts,next.neighborhoods,bank,(start-900)/12.5-80,(end-900)/12.5+80,
+        lots.filter(lot=>lot.site.bank===bank),streetsByBank.get(bank)??[],reserved,grade,footprints,draft.paths,cluster,draft.structures,mow,
         key => {const detail = next.details?.streets.get(key); return detail && furniture.build(shop,detail);});
     }
-    residents.place(homes,lots,streetsByBank,fronts,walkways);
-    coatSnow(cluster);coatSnow(paths);
-    structures.add(bake(cluster,valley.plant,rooms));
-    const positions:number[]=[],radii:number[]=[];
-    for(const subset of structures.children){
-      subset.updateMatrixWorld(true);
-      subset.traverse(item=>{
-        if(!(item instanceof T.InstancedMesh)||item.material!==shop.materials.lamp||item.geometry!==shop.geometries.plinth)return;
-        const matrix=new T.Matrix4(),p=new T.Vector3(),scl=new T.Vector3();
-        for(let i=0;i<item.count;i++){
-          item.getMatrixAt(i,matrix);p.setFromMatrixPosition(matrix);scl.setFromMatrixScale(matrix);
-          positions.push(p.x,p.y+.04,p.z);radii.push(scl.x>1?3.45:1.07);
-        }
-      });
+    const nextHomes=next.homes??[];
+    const applyRoutes=yield* residents.prepareRoutes(nextHomes,lots,streetsByBank,fronts,walkways);
+    const townGrade=(x:number,z:number,height:number)=>grade(x,z,monuments.grade(x,z,height));
+    let grading=sameRange?valley.prepareGrading(townGrade,monuments.exposure):undefined;
+    const applyGrading=grading?yield* grading:undefined;
+    yield;
+    const nextRooms={...rooms,sources:[...monuments.sources]};
+    coatSnow(cluster);coatSnow(draft.paths);
+    draft.structures.add(bake(cluster,valley.plant,nextRooms));
+    yield;
+    let addition:T.Group|undefined;
+    if(arrivalLot){
+      coatSnow(arrivalLot.model);
+      addition=bake(arrivalLot.model,valley.plant,nextRooms);
+      addition.name='New journal building';
+      draft.structures.add(addition);
     }
-    glows.geometry.dispose();glows.geometry=new T.BufferGeometry();glows.geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));glows.geometry.setAttribute('radius',new T.Float32BufferAttribute(radii,1));glows.visible=positions.length>0;
-    const beacon=visible.filter(s=>s.kind==='beacon'&&!s.quiet).sort((a,b)=>Math.abs(sitePoint(a).x-focusX)-Math.abs(sitePoint(b).x-focusX))[0];
-    beamReady=!!beacon;if(beacon){beam.position.copy(lots.find(lot=>lot.site===beacon)!.model.position);beam.position.y+=8.61;}
+
+    const showSavedSite=!!savedSite&&savedView===viewRevision;
+    if(showSavedSite)selectedPage=savedPage;
+    water.forceUpdate=true;
+    plan=next;homes=nextHomes;
+    focusX=viewInlet===undefined?station:valleyOrigin.z-target.z;
+    loadedInlet=inlet;
+    pageTargets.invalidate();
+    construction?.arrival.finish();
+    construction=undefined;
+    arrivalGlows.removeFromParent();
+    refreshTerrain(start,end);
+    if(applyGrading)applyGrading();
+    else {
+      grading=valley.prepareGrading(townGrade,monuments.exposure);
+      if(grading)finishWork(grading)();
+    }
+    checkedEye.x=Infinity;
+    meadow?.clearPaths();
+    for(let i=0;i<mowing.length;i+=3)meadow?.mow(mowing[i]!,mowing[i+1]!,mowing[i+2]!);
+    city.remove(structures,paths);
+    releaseInstances(structures);releasePaths(paths);
+    structures=draft.structures;paths=draft.paths;
+    city.add(structures,paths);
+    bridge?.dispose();
+    bridge=draft.bridge;
+    draft.bridge=undefined;
+    roomTargets=nextRoomTargets;frontages=nextFrontages;
+    parcels.length=0;parcels.push(...nextParcels);
+    soundPlaces.length=0;soundPlaces.push(...nextSoundPlaces);
+    rooms.sources.length=0;rooms.sources.push(...nextRooms.sources);atmosphere.invalidateRooms();
+    applyRoutes();
+    const still=paused||motionPreference.matches;
+    roomHighlight.visible=!!newRoomPosition&&!still;
+    if(newRoomPosition){
+      roomHighlight.position.copy(newRoomPosition);
+      roomHighlight.material.uniforms.strength!.value=0;
+      roomAge=0;
+    }
+    placeGlows(glows,structures.children.filter(group=>group!==addition));
+    if(arrivalLot&&addition){
+      const {model,site,box,ground}=arrivalLot;
+      placeGlows(arrivalGlows,[addition]);
+      addition.add(arrivalGlows);
+      if(still){
+        if(site.kind!=='pines')sound?.settle(inValley(model.position));
+      }else{
+        const address=hashPage(site.id);
+        construction={arrival:arrivals.start(addition,box,ground,site.kind!=='pines'),site,unlitAddress:address};
+      }
+    }
+    beamSite=visible.filter(s=>s.kind==='beacon'&&!s.quiet).sort((a,b)=>Math.abs(sitePoint(a).x-focusX)-Math.abs(sitePoint(b).x-focusX))[0];
+    if(beamSite){beam.position.copy(lots.find(lot=>lot.site===beamSite)!.model.position);beam.position.y+=8.61;}
     sailings(start,end);
     renderer.shadowMap.needsUpdate=true;
-    if(viewInlet===undefined){
-      if(savedSite && savedPage && roomTargets.has(savedPage))visit('Page',savedPage);
+    if(viewInlet===undefined && savedView===viewRevision && !framedArrival){
+      if(construction && savedPage)visit('Page',savedPage,true);
+      else if(savedSite && savedPage && roomTargets.has(savedPage))visit('Page',savedPage);
       else if(savedSite){
         const raised=inValley(sitePoint(savedSite));raised.y+=2;
         const screen=raised.project(camera);
@@ -835,6 +991,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   const stopClock=fixedHour===undefined||weatherPreview===undefined?onLocalMinute(()=>{if(paused&&!document.hidden&&!skipped){clockCheck=-Infinity;schedule();}}):undefined;
   const input=valleyInput(canvas,camera,target,signals.signal,schedule,
     () => {
+      viewRevision++;
       if(framing && residentLook)residentLook.copy(target);
       inspected=true;framing=undefined;atOverlook=false;checkedEye.x=Infinity;
     },()=>{inspected=false;fit(true);},
@@ -851,12 +1008,12 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         }
       }
       if(!onPage)return;
-      const found=pageTargets.pick(x,y);
+      const found=pageTargets.pick(x,y,hiddenAddress());
       if(found)onPage(selectedPage&&plan.addresses.get(selectedPage)===found?selectedPage:found.readableId??found.id);
     });
   canvas.addEventListener('pointermove',e=>{
     if(!onPage||e.pointerType==='touch')return;
-    pageTargets.hover(e.buttons?undefined:pageTargets.pick(e.clientX,e.clientY));if(paused)schedule();
+    pageTargets.hover(e.buttons?undefined:pageTargets.pick(e.clientX,e.clientY,hiddenAddress()));if(paused)schedule();
   },options);
   canvas.addEventListener('pointerleave',e=>{
     if(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-page-marker]'))return;
@@ -865,11 +1022,13 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
   world.setPainted(!!shop.paint);
   const observer=new ResizeObserver(resize);observer.observe(canvas);resize();
   return {update,visit,visitResident,visitMonument,setSound,pause(value:boolean){paused=value;last=0;schedule();},destroy(){
+    abandonDistrict();
     residents.dispose();sound?.destroy();monumentLights.dispose();monuments.dispose();precipitation.dispose();
     construction?.arrival.finish();
+    arrivals.dispose();arrivalGlows.geometry.dispose();
     bridge?.dispose();meadow?.dispose();rooms.dispose();stopClock?.();
     dead=true;cancelAnimationFrame(frame);observer.disconnect();signals.abort();releaseInstances(structures);releaseInstances(scenery);releaseInstances(tunnel);bore.dispose();
-    for(const p of paths.children)if(p instanceof T.Mesh)p.geometry.dispose();
+    releasePaths(paths);
     for(const slot of fleet)releaseInstances(slot.boat);
     const hull=vessel.children[0];if(hull instanceof T.Mesh)hull.geometry.dispose();
     beamGeometry.dispose();beamMaterial.dispose();glows.geometry.dispose();glows.material.dispose();roomHighlight.geometry.dispose();roomHighlight.material.dispose();valley.dispose();atmosphere.dispose();world.dispose();sea.dispose();gardens.dispose();furniture.dispose();shop.dispose();renderer.dispose();

@@ -16,7 +16,8 @@ const screenVertex=`
 `;
 
 export function createBayAtmosphere(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.PerspectiveCamera,
-  sun:T.DirectionalLight,direction:T.Vector3,mist:ReturnType<typeof createLowCloud>,afterglow:boolean,daylight:T.IUniform<number>,beamLimit:number,overcast:T.IUniform<number>){
+  sun:T.DirectionalLight,direction:T.Vector3,mist:ReturnType<typeof createLowCloud>,afterglow:boolean,daylight:T.IUniform<number>,beamLimit:number,
+  overcast:T.IUniform<number>,arrivalHalo:{strength:T.IUniform<number>;center:T.Vector3;halfSize:T.Vector3}){
   const hdr=renderer.extensions.has('EXT_color_buffer_float');
   const targetType=hdr?T.HalfFloatType:T.UnsignedByteType;
   const beauty=new T.WebGLRenderTarget(1,1,{type:targetType,samples:Math.min(2,renderer.capabilities.maxSamples)});
@@ -32,19 +33,56 @@ export function createBayAtmosphere(renderer:T.WebGLRenderer,scene:T.Scene,camer
   const uniforms={
     daylight,overcast,geometryDepth:{value:beauty.depthTexture},shadowDepth:{value:null as T.DepthTexture|null},
     invProjection:{value:camera.projectionMatrixInverse},eyeFrame:{value:camera.matrixWorld},
-    shadowFrame:{value:sun.shadow.matrix},sunDir:{value:direction},eye:{value:eye},seconds:{value:0}
+    shadowFrame:{value:sun.shadow.matrix},sunDir:{value:direction},eye:{value:eye},seconds:{value:0},
+    sceneColor:{value:beauty.texture},arrivalHalo:arrivalHalo.strength,haloSpread:{value:new T.Vector2()},haloBounds:{value:new T.Vector4()},
   };
+  const haloCorner=new T.Vector3();
+  function projectHalo(){
+    const {center,halfSize}=arrivalHalo;
+    const bounds=uniforms.haloBounds.value.set(1,1,0,0);
+    for(let corner=0;corner<8;corner++){
+      haloCorner.set((corner&1)?halfSize.x:-halfSize.x,(corner&2)?halfSize.y:-halfSize.y,(corner&4)?halfSize.z:-halfSize.z);
+      haloCorner.add(center).applyMatrix4(camera.matrixWorldInverse);
+      if(haloCorner.z>=-camera.near){bounds.set(0,0,1,1);return;}
+      haloCorner.applyMatrix4(camera.projectionMatrix);
+      const x=haloCorner.x*.5+.5,y=haloCorner.y*.5+.5;
+      bounds.set(Math.min(bounds.x,x),Math.min(bounds.y,y),Math.max(bounds.z,x),Math.max(bounds.w,y));
+    }
+  }
   const haze=new T.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,vertexShader:screenVertex,fragmentShader:`
     varying vec2 screenUv;
-    uniform sampler2D geometryDepth;
+    uniform sampler2D geometryDepth,sceneColor;
     uniform highp sampler2DShadow shadowDepth;
     uniform mat4 invProjection,eyeFrame,shadowFrame;
     uniform vec3 sunDir,eye;
-    uniform float seconds,daylight,overcast;
+    uniform vec2 haloSpread;
+    uniform vec4 haloBounds;
+    uniform float seconds,daylight,overcast,arrivalHalo;
     ${afterglow?sunbreak:''}
+    float silhouetteMask(vec2 uv){
+      return 1.-clamp(texture2D(sceneColor,uv).a,0.,1.);
+    }
+    vec3 warmHalo(){
+      if(arrivalHalo<.001)return vec3(0.);
+      vec2 margin=haloSpread*1.05;
+      if(any(lessThan(screenUv,haloBounds.xy-margin))||any(greaterThan(screenUv,haloBounds.zw+margin)))return vec3(0.);
+      float coverage=0.;
+      float weight=0.;
+      for(int i=0;i<16;i++){
+        float r=sqrt((float(i)+.5)/16.);
+        float angle=float(i)*2.39996323;
+        vec2 offset=vec2(cos(angle),sin(angle))*r*haloSpread;
+        float influence=1.-.63*r;
+        coverage+=silhouetteMask(screenUv+offset)*influence;
+        weight+=influence;
+      }
+      float outside=1.-.56*silhouetteMask(screenUv);
+      return vec3(.96,.43,.135)*arrivalHalo*coverage/weight*mix(.46,.39,daylight)*outside;
+    }
     void main(){
+      vec3 halo=warmHalo();
       float strength=daylight*(1.-overcast);
-      if(strength<.001){gl_FragColor=vec4(0.,0.,0.,1.);return;}
+      if(strength<.001){gl_FragColor=vec4(halo,1.);return;}
       float z=texture2D(geometryDepth,screenUv).r;
       vec4 endpoint=invProjection*vec4(screenUv*2.-1.,z*2.-1.,1.);
       vec3 sight=mat3(eyeFrame)*(endpoint.xyz/endpoint.w);
@@ -69,7 +107,7 @@ export function createBayAtmosphere(renderer:T.WebGLRenderer,scene:T.Scene,camer
         light+=visibility*layer*gap*exp(-d*.009)*stepSize;`}
       }
       float phase=.34+2.45*pow(max(dot(ray,sunDir),0.),9.);
-      gl_FragColor=vec4(${afterglow?'vec3(1.,.83,.53)*light*.012*(.64+.48*phase)':'vec3(1.,.72,.45)*light*.00130*phase'}*strength,1.);
+      gl_FragColor=vec4(halo+${afterglow?'vec3(1.,.83,.53)*light*.012*(.64+.48*phase)':'vec3(1.,.72,.45)*light*.00130*phase'}*strength,1.);
     }`});
   const shafts=new FullScreenQuad(haze);
   const combine=new ShaderPass(new T.ShaderMaterial({
@@ -153,6 +191,8 @@ export function createBayAtmosphere(renderer:T.WebGLRenderer,scene:T.Scene,camer
       if(pollen)pollen.uniforms.pixelRatio.value=dpr;
       beauty.setSize(Math.round(w*dpr),Math.round(h*dpr));
       air.setSize(Math.max(1,Math.round(w*dpr*.36)),Math.max(1,Math.round(h*dpr*.36)));
+      const haloRadius=Math.min(w,h)*.081;
+      uniforms.haloSpread.value.set(haloRadius/w,haloRadius/h);
       windows.screen.set(air.width,air.height);
       windows.invalidate();
       mist.screen.set(Math.max(1,Math.round(w*dpr*.55)),Math.max(1,Math.round(h*dpr*.55)));
@@ -178,6 +218,7 @@ export function createBayAtmosphere(renderer:T.WebGLRenderer,scene:T.Scene,camer
       const facing=sunUv.z<1;
       sunUv.set(sunUv.x*.5+.5,sunUv.y*.5+.5,Number(facing));
       uniforms.shadowDepth.value=sun.shadow.map?.depthTexture??null;
+      if(arrivalHalo.strength.value>=.001)projectHalo();
       renderer.setRenderTarget(air);shafts.render(renderer);
       const fading=windows.render(renderer,sources,light,seconds,dt,skip);
       renderer.setRenderTarget(null);composer.render();return fading;

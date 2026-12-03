@@ -151,7 +151,7 @@ export function cutBuildingPlots(lots:WaterfrontLot[],walks:ReturnType<typeof ga
   };
 }
 
-export function landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:ReturnType<typeof courtTemplates>,neighborhoods:Neighborhoods,bankSide:Bank,from:number,to:number,lots:WaterfrontLot[],streets:T.Vector3[][],
+export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:ReturnType<typeof courtTemplates>,neighborhoods:Neighborhoods,bankSide:Bank,from:number,to:number,lots:WaterfrontLot[],streets:T.Vector3[][],
   reserved:ReturnType<typeof gardenClearance>,grade:ReturnType<typeof cutBuildingPlots>,buildings:T.Box3[],ground:T.Group,planting:T.Group,details:T.Group,mow:(x:number,z:number,r:number)=>void,
   streetFurnishing?: (key:number)=>T.Group|undefined){
   const outward=bankSide===0?1:-1;
@@ -218,6 +218,7 @@ export function landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Ret
     }
   }
   for(const {column,lane,lot} of cells.values()){
+    yield;
     const seed=hashPage(bankSide+'/'+column+','+lane);
     const center=(132+column*157+lane*8-900)/12.5;
     const nearby=buildings.filter(b=>b.max.x>=center-10&&b.min.x<=center+10);
@@ -378,6 +379,7 @@ export function landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Ret
     }
   }
   for(let cell=Math.floor(from/3);cell<=Math.ceil(to/3);cell++){
+    yield;
     const seed=hashPage('strand/'+bankSide+'/'+cell);
     const center=3*(cell+(seed&255)/256);
     const bar=.5+.5*Math.sin(center*.077+bankSide*3.1+.8*Math.sin(center*.039));
@@ -401,6 +403,7 @@ export function landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Ret
   }
   const matrix=new T.Matrix4();
   for(const [tile,patch] of patches){
+    yield;
     const stand=new T.Group();
     plants.forEach((plantModel,kind)=>{
       const transforms=patch[kind]!;
@@ -417,6 +420,7 @@ export function landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Ret
     lod.position.x=tile*24+12;lod.addLevel(stand,0);lod.addLevel(new T.Group(),170,.12);details.add(lod);
   }
   for(const [material,data] of batches){
+    yield;
     const g=new T.BufferGeometry();
     g.setIndex(data.index);g.setAttribute('position',new T.Float32BufferAttribute(data.position,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(data.uv,2));g.computeVertexNormals();

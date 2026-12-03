@@ -258,7 +258,7 @@ export function createHarborResidents(redraw:()=>void,ground:(x:number,z:number)
   let shadowDirty=false,lastSelection=-Infinity,lastFollow:string|undefined;
   const eyeAtSelection=new T.Vector3(Infinity,0,0),directionAtSelection=new T.Vector3(),bounds=new T.Sphere(new T.Vector3(),1.2);
   type Route={home:ResidentHome;path:T.CurvePath<T.Vector3>;street:T.Vector3[];stops:string[];memory?:string;task:string;location?:Site;rounds?:ReturnType<typeof shopperRounds>};
-  const routes=new Map<string,Route>();
+  let routes=new Map<string,Route>();
   let visits=hillVisits([],new Date()),plannedDay='',nextMidnight=0;
   const awayFromDistrict=new Set<string>();
   let walkers:Parameters<typeof hillVisits>[0]=[];
@@ -273,21 +273,16 @@ export function createHarborResidents(redraw:()=>void,ground:(x:number,z:number)
   }
   const hillStation=valleyOrigin.z-overlookCrest.z;
   const position=new T.Vector3(),tangent=new T.Vector3(),behind=new T.Vector3();
-  function place(homes:readonly ResidentHome[],lots:WaterfrontLot[],streets:Map<number,T.Vector3[][]>,fronts:ShopFront[],walkways:T.Vector3[][]){
+  function* prepareRoutes(homes:readonly ResidentHome[],lots:WaterfrontLot[],streets:Map<number,T.Vector3[][]>,fronts:ShopFront[],walkways:T.Vector3[][]){
     const today=new Date(),weekday=today.getDay();
-    const previous=today.toDateString()===plannedDay?[...visits].flatMap(([id,trip])=>{
-      const route=routes.get(id);
-      return route && homes.some(h=>h.resident===id && h.site.id===route.home.site.id)?[{id,trip,route}]:[];
-    }):[];
-    awayFromDistrict.clear();
-    routes.clear();lastSelection=-Infinity;
     const network=streetNetwork(fronts,walkways);
-    walkers=[];plannedDay='';
+    const nextRoutes=new Map<string,Route>();
+    const nextWalkers:typeof walkers=[];
     const trails=new Map<T.Vector3,Map<number,T.CurvePath<T.Vector3>>>();
-    for(const actor of actors.values())actor.root.visible=false;
     const now=Date.now()/1000;
     for(const home of homes){
       if(home.arrival>now)continue;
+      yield;
       const lot=lots.find(lot=>lot.site.id===home.site.id);
       const street=streets.get(home.site.bank)?.[home.site.kind==='wharf'?3:home.site.lane];
       const front=fronts.find(f=>f.site.id===home.site.id);
@@ -300,7 +295,7 @@ export function createHarborResidents(redraw:()=>void,ground:(x:number,z:number)
         const gates=(streets.get(home.site.bank)??[]).flatMap(line=>line.length?[line[0]!]:[])
           .filter(p=>distance.has(p)).sort((a,b)=>a.x-b.x || distance.get(a)!-distance.get(b)!);
         const gate=gates[0];
-        if(gate && walkingTicks(Math.abs(origin.x-hillStation))/8<2.5*3600)walkers.push({id:home.resident,arrival:home.arrival,bank:home.site.bank,period:rounds.period,shift:home.life.shift,stride:home.life.stride??1,path(slot){
+        if(gate && walkingTicks(Math.abs(origin.x-hillStation))/8<2.5*3600)nextWalkers.push({id:home.resident,arrival:home.arrival,bank:home.site.bank,period:rounds.period,shift:home.life.shift,stride:home.life.stride??1,path(slot){
           const street=network.between(origin,gate);
           if(!street)return;
           const seats=trails.get(gate)??new Map<number,T.CurvePath<T.Vector3>>();
@@ -314,23 +309,31 @@ export function createHarborResidents(redraw:()=>void,ground:(x:number,z:number)
       const stops=rounds?.visits.flatMap(v=>v.site?[siteName(v.site.kind)+' · '+v.activity.task]:[])??[];
       const remembered=rounds?.visits.find(v=>v.site && v.memory);
       const memory=remembered?.site?'At '+siteName(remembered.site.kind).replace(/^The /,'the ')+', '+remembered.memory:undefined;
-      routes.set(home.resident,{home,path,street,rounds,stops,memory,task:home.life.anchor.task});
-      const existing=actors.get(home.resident);
-      if(existing && (existing.life.family!==home.life.family || existing.life.model!==home.life.model || existing.life.chapter!==home.life.chapter)){
-        existing.root.removeFromParent();existing.dispose();actors.delete(home.resident);
+      nextRoutes.set(home.resident,{home,path,street,rounds,stops,memory,task:home.life.anchor.task});
+    }
+    return ()=>{
+      const previous=today.toDateString()===plannedDay?[...visits].flatMap(([id,trip])=>{
+        const route=routes.get(id);
+        return route && homes.some(h=>h.resident===id && h.site.id===route.home.site.id)?[{id,trip,route}]:[];
+      }):[];
+      awayFromDistrict.clear();
+      routes=nextRoutes;lastSelection=-Infinity;
+      walkers=nextWalkers;plannedDay='';
+      planDay(Date.now()/1000);
+      const travellingSessions=new Set(previous.filter(p=>!routes.has(p.id)).map(p=>p.trip.session));
+      for(const [id,trip] of visits)if(travellingSessions.has(trip.session))visits.delete(id);
+      for(const {id,trip,route} of previous)if(travellingSessions.has(trip.session)){
+        visits.set(id,trip);
+        if(!routes.has(id)){routes.set(id,route);awayFromDistrict.add(id);}
       }
-    }
-    planDay(now);
-    const travellingSessions=new Set(previous.filter(p=>!routes.has(p.id)).map(p=>p.trip.session));
-    for(const [id,trip] of visits)if(travellingSessions.has(trip.session))visits.delete(id);
-    for(const {id,trip,route} of previous)if(travellingSessions.has(trip.session)){
-      visits.set(id,trip);
-      if(!routes.has(id)){routes.set(id,route);awayFromDistrict.add(id);}
-    }
-    for(const [id,actor] of actors)if(!routes.has(id)){
-      actor.root.removeFromParent();actor.dispose();actors.delete(id);
-    }
-    shadowDirty=true;
+      for(const [id,actor] of actors){
+        const home=routes.get(id)?.home;
+        if(!home || actor.life.family!==home.life.family || actor.life.model!==home.life.model || actor.life.chapter!==home.life.chapter){
+          actor.root.removeFromParent();actor.dispose();actors.delete(id);
+        }else actor.root.visible=false;
+      }
+      shadowDirty=true;
+    };
   }
 
   function sample(route:Route,seconds:number){
@@ -406,7 +409,7 @@ export function createHarborResidents(redraw:()=>void,ground:(x:number,z:number)
     }
     return id?{id,distance:closest}:undefined;
   }
-  return {layer,place,update,focus,positionOf,visit,pick,dispose(){
+  return {layer,prepareRoutes,update,focus,positionOf,visit,pick,dispose(){
     for(const actor of actors.values())actor.dispose();
     actors.clear();routes.clear();layer.clear();assets.dispose();
   }};

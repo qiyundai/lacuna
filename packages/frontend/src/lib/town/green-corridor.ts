@@ -73,25 +73,28 @@ function corridorFloor(near:number,far:number,extent:number,cityEnd:number,detai
   g.setAttribute('outcrop',outcrop);
   const original=new Float32Array(vertices.count);
   for(let k=0;k<vertices.count;k++)original[k]=vertices.getY(k);
-  function gradeTown(grade:(x:number,z:number,y:number)=>number,exposure:(x:number,z:number,height:number)=>number){
-    let stoneChanged=false;
-    let changed=false;
+  function* prepareGrading(grade:(x:number,z:number,y:number)=>number,exposure:(x:number,z:number,height:number)=>number){
+    const heights:number[]=[],stonework:number[]=[];
     for(let j=0;j<zs.length;j++){
       const z=zs[j]!;
       if(z<near||z>far)continue;
+      yield;
       for(let i=0;i<cols;i++){
         const x=xs[i]!,k=j*cols+i;
         const y=Math.fround(grade(valleyOrigin.z-z,x-valleyOrigin.x,original[k]!));
         const stone=Math.fround(exposure(valleyOrigin.z-z,x-valleyOrigin.x,original[k]!));
-        if(stone!==outcrop.getX(k)){outcrop.setX(k,stone);stoneChanged=true;}
-        if(y===vertices.getY(k))continue;
-        vertices.setY(k,y);changed=true;
+        if(stone!==outcrop.getX(k))stonework.push(k,stone);
+        if(y!==vertices.getY(k))heights.push(k,y);
       }
     }
-    if(stoneChanged)outcrop.needsUpdate=true;
-    if(changed){vertices.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();}
+    return ()=>{
+      for(let i=0;i<stonework.length;i+=2)outcrop.setX(stonework[i]!,stonework[i+1]!);
+      for(let i=0;i<heights.length;i+=2)vertices.setY(heights[i]!,heights[i+1]!);
+      if(stonework.length)outcrop.needsUpdate=true;
+      if(heights.length){vertices.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();}
+    };
   }
-  return {geometry:g,height,gradeTown};
+  return {geometry:g,height,prepareGrading};
 }
 
 function wallMaterial(moss:T.Texture,normals:T.Texture,woods:T.Texture,driftTime:{value:number},lighting:ValleyLighting){
@@ -332,7 +335,10 @@ export function createGreenCorridor(heath:T.Texture,trees:T.Group[],lighting:Val
   function clearMonumentSites(cleared:(station:number,across:number)=>boolean){
     clearing=cleared;forest.clear();distant.clear();understory.clear();grass.clear();
   }
-  return {root,mist,bounds,ground,coverAt,clearMonumentSites,flocks:gulls.positions,plant,followRiver,gradeTown(grade:(x:number,z:number,y:number)=>number,exposure:(x:number,z:number,height:number)=>number){surface?.gradeTown(grade,exposure);},get far(){return extent+2300;},tick(t:number,camera:T.Vector3,windTime=t){
+  return {root,mist,bounds,ground,coverAt,clearMonumentSites,flocks:gulls.positions,plant,followRiver,
+    prepareGrading(grade:(x:number,z:number,y:number)=>number,exposure:(x:number,z:number,height:number)=>number){
+      return surface?.prepareGrading(grade,exposure);
+    },get far(){return extent+2300;},tick(t:number,camera:T.Vector3,windTime=t){
     driftTime.value=windTime;eye.copy(camera);
     const shadePending=understory.view(eye.z,performance.now()+2);
     const grassPending=grass.view(eye,performance.now()+1);

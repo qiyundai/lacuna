@@ -8,6 +8,9 @@
   import { musicWindow } from '$lib/music-window.svelte.js';
   import { activateValleyAudio, enterValley, leaveValley, toggleValleySound, valleyAudioContext, valleyPlayback } from '$lib/valley-playback.svelte.js';
   import { onMount, tick, untrack, type Snippet } from 'svelte';
+  import { cubicOut } from 'svelte/easing';
+  import { prefersReducedMotion } from 'svelte/motion';
+  import { fade } from 'svelte/transition';
   import Masthead from './Masthead.svelte';
   import ValleyLoading from './ValleyLoading.svelte';
   import type JournalComposer from './JournalComposer.svelte';
@@ -265,9 +268,11 @@
       await dismiss();
       if(!alive||version!==sessionVersion.value)return;
       savedPage=created && !entries.some(page=>page.id===entry.id)?entry.id:undefined;
-      entries=[...entries.filter(e=>e.id!==entry.id),entry];draft=undefined;draftId='';
+      if(guest)entries=[...entries.filter(e=>e.id!==entry.id),entry];
+      draft=undefined;draftId='';
       if(!guest)await read();
       await tick();
+      if(!alive||version!==sessionVersion.value)return;
       const home=plan.addresses.get(entry.id);
       notice=home?'Page saved at '+siteName(home.kind).replace(/^The /,'the ')+'.':'Page saved.';
     }catch(cause){
@@ -287,16 +292,19 @@
 <main class="coast" class:listening={musicWindow.mode==='room'} aria-label="Journal city">
   <canvas bind:this={canvas} inert={opening} tabindex="0" aria-label="A city growing along the valley river. Drag or use arrow keys to orbit, right-drag to pan, and scroll or pinch to zoom. Home returns to the city. Select a building to read its page or a resident to meet them."></canvas>
   {#if ready && scene}
-    {#each markers as marker,i (marker.id)}
-      {@const marked=plan.addresses.get(marker.id)}
-      {#if marked}
-        <button class="page-marker" class:featured={i===0} style:left={marker.x+'px'} style:top={marker.y+'px'}
-          data-page-marker aria-label={'Read page '+folios.get(marker.id)+' at '+siteName(marked.kind)} onclick={()=>readPage(marker.id)}>
-          <span class="marker-face"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-            <path d="M10 6Q7 3 2 4v11q5-1 8 2 3-3 8-2V4q-5-1-8 2Zm0 0v11"/></svg><span class="marker-label">Read page</span></span>
-        </button>
-      {/if}
-    {/each}
+    <div class="page-markers">
+      {#each markers as marker,i (marker.id)}
+        {@const marked=plan.addresses.get(marker.id)}
+        {#if marked}
+          <button class="page-marker" class:featured={i===0} style:left={marker.x+'px'} style:top={marker.y+'px'}
+            style:--marker-opacity={marker.opacity} transition:fade|global={{duration:prefersReducedMotion.current?0:260,easing:cubicOut}}
+            data-page-marker aria-label={'Read page '+folios.get(marker.id)+' at '+siteName(marked.kind)} onclick={()=>readPage(marker.id)}>
+            <span class="marker-face"><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M10 6Q7 3 2 4v11q5-1 8 2 3-3 8-2V4q-5-1-8 2Zm0 0v11"/></svg><span class="marker-label">Read page</span></span>
+          </button>
+        {/if}
+      {/each}
+    </div>
   {/if}
   {#if opening}<ValleyLoading audio label={ready?'Opening the valley…':'Opening your journal…'} onExit={guest?onExit:undefined}/>{/if}
   <h1 class="visually-hidden" tabindex="-1">{guest?'Example city':'Your city'}</h1>
@@ -472,14 +480,20 @@
   .status{margin:0;padding-block:.6rem;color:var(--scene-ink);text-shadow:var(--scene-type-shadow);font:var(--ui-md)/1.4 var(--font)}.status:empty{display:none}
 
   /* Page markers over the city */
-  .page-marker{position:absolute;transform:translate(-50%,-100%);height:49px;min-width:var(--control);padding:0 3px 13px;display:grid;place-items:center;background:transparent;border:0;color:var(--scene-ink)}
+  .page-markers{position:absolute;inset:0;pointer-events:none}
+  .page-marker{position:absolute;transform:translate(-50%,-100%);height:49px;min-width:var(--control);padding:0 3px 13px;display:grid;place-items:center;background:transparent;border:0;color:var(--scene-ink);pointer-events:auto}
+  .page-marker[inert]{pointer-events:none}
   .page-marker::after{content:'';position:absolute;bottom:0;height:13px;width:1px;background:var(--scene-ink);box-shadow:0 1px 2px var(--scene-shade)}
-  .marker-face{display:flex;align-items:center;gap:6px;padding:7px;border:1px solid var(--scene-focus);border-radius:var(--radius-pill);background:color-mix(in srgb,var(--scene-shade) 94%,transparent);box-shadow:0 2px 7px color-mix(in srgb,var(--scene-shade) 50%,transparent)}
-  .marker-label{display:none;font:400 var(--ui-xs) var(--font);white-space:nowrap}
+  .marker-face{display:flex;align-items:center;padding:7px;border:1px solid var(--scene-focus);border-radius:var(--radius-pill);background:color-mix(in srgb,var(--scene-shade) 94%,transparent);box-shadow:0 2px 7px color-mix(in srgb,var(--scene-shade) 50%,transparent)}
+  .marker-label{max-inline-size:0;overflow:hidden;opacity:0;font:400 var(--ui-xs) var(--font);white-space:nowrap}
   .featured .marker-face,.page-marker:is(:hover,:focus-visible) .marker-face{padding-inline:10px;background:var(--scene-raised);color:var(--scene-on-raised)}
-  .featured .marker-label,.page-marker:is(:hover,:focus-visible) .marker-label{display:block}
+  .featured .marker-label,.page-marker:is(:hover,:focus-visible) .marker-label{max-inline-size:9ch;margin-inline-start:6px;opacity:1}
   .page-marker:focus-visible{outline:0}
   .page-marker:focus-visible .marker-face{outline:var(--focus-width) solid var(--scene-focus);outline-offset:var(--focus-offset)}
+  @media(prefers-reduced-motion:no-preference){
+    .page-marker:not(:focus-visible)::after,.page-marker:not(:focus-visible) .marker-face{opacity:var(--marker-opacity)}
+    .marker-label{transition:opacity .20s var(--ease-soft),max-inline-size .20s var(--ease-soft),margin-inline-start .20s var(--ease-soft)}
+  }
 
   /* The journal: a two-leaf book on paper */
   dialog{position:fixed;inset:0;margin:auto;width:min(50rem,calc(100% - 2rem));max-height:88dvh;padding:0;border:0;border-radius:var(--radius-s);color:var(--ink);background:var(--paper);overflow:auto;overscroll-behavior:contain;box-shadow:var(--shadow-sheet)}
