@@ -20,6 +20,14 @@
   let { children } = $props();
 
   let loadError = $state('');
+  let mounted = $state(false);
+  const publicPages = {
+    '/': {title: 'Lacuna — a free private journal that grows a city', description: 'Write in a free, encrypted browser journal. Your pages become places in a river city. Open a building to reread an entry, or explore the example city without an account.'},
+    '/privacy': {title: 'Privacy at Lacuna', description: 'How Lacuna encrypts journal entries in your browser, stores photos, and handles optional encrypted sync and backups.'},
+    '/terms': {title: 'Terms of Service · Lacuna', description: 'Read the terms for using the Lacuna browser journal, including regional availability, account responsibilities, and optional services.'}
+  };
+  const publicPath = $derived(page.url.pathname.replace(/\/$/, '') || '/');
+  const metadata = $derived(publicPages[publicPath as keyof typeof publicPages]);
 
   const publicLegal = $derived(page.route.id === '/privacy' || page.route.id === '/terms');
   const legal = $derived(publicLegal ? undefined : page.state.legal);
@@ -42,7 +50,7 @@
   });
 
   onMount(() => {
-    document.getElementById('initial-arrival')?.remove();
+    mounted = true;
     hydrateSession();
     const stopRegion = watchAvailability();
     window.addEventListener('lacuna:sync-applied', resetJournalData);
@@ -73,8 +81,32 @@
   });
 </script>
 
+<svelte:head>
+  {#if metadata}
+    <title>{metadata.title}</title>
+    <meta name="description" content={metadata.description}/>
+    <link rel="canonical" href={'https://lacuna.quietatlas.io' + publicPath}/>
+    <meta property="og:url" content={'https://lacuna.quietatlas.io' + publicPath}/>
+    <meta property="og:title" content={metadata.title}/>
+    <meta property="og:description" content={metadata.description}/>
+  {:else}
+    <meta name="robots" content="noindex"/>
+  {/if}
+</svelte:head>
 <AlbumPlayer/>
-{#if page.route.id === '/billing' || publicLegal || page.route.id === '/studio/tide-house' || page.route.id === '/studio/ferry-hall' || page.route.id === '/studio/waterfront'}
+{#if publicLegal}
+  {@render children()}
+{:else if page.route.id === '/billing' || page.route.id?.startsWith('/studio/')}
+  {#if mounted}{@render children()}{:else}<ValleyLoading label="Opening Lacuna…"/>{/if}
+{:else if !mounted && publicPath === '/'}
+  <main class="valley-loading public-intro">
+    <h1 class="imprint">Lacuna</h1>
+    <p>A private journal that grows a city, one page at a time.</p>
+    <p>Write in your browser, then open a building to reread its page. Your journal is encrypted on this device.</p>
+    <nav aria-label="About Lacuna"><a href="/privacy">Privacy</a> · <a href="/terms">Terms of service</a></nav>
+    <noscript>Enable JavaScript to write or visit the example city.</noscript>
+  </main>
+{:else if page.status >= 400}
   {@render children()}
 {:else if !vaultStore.status || availability.access === 'checking'}
   {#if loadError}
@@ -95,6 +127,8 @@
   </dialog>
 {/if}
 <style>
+  .public-intro p{max-width:42ch}
+  .public-intro a{text-decoration:underline}
   .legal{position:fixed;inset:0;margin:0;border:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;background:var(--paper);overscroll-behavior:contain}
   .legal::backdrop{background:var(--paper);overflow:hidden;overscroll-behavior:contain}
   .vault-loading{display:grid;place-content:center;justify-items:center;gap:var(--space-4);height:100%;padding:var(--gutter);background:var(--valley);color:var(--ink);font:400 var(--text-lg)/var(--lh-ui) var(--font);text-align:center}

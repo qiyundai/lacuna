@@ -518,6 +518,7 @@ test('release headers limit connections to the app, local blobs, and the configu
   const env={...process.env,LACUNA_BUILD_DIR:directory};
   delete env.VITE_API_URL;
   await writeFile(resolve(directory,'index.html'),'<script>start()</script>');
+  await writeFile(resolve(directory,'privacy.html'),'<script>showPolicy()</script>');
   const headers=resolve(directory,'_headers');
   for(const [setting,expected] of [
     [undefined,"'self' blob: https://lacuna-api.pianoquin4126.workers.dev/journal-sync"],
@@ -532,7 +533,10 @@ test('release headers limit connections to the app, local blobs, and the configu
     assert.equal(/img-src ([^;]+);/.exec(policy)?.[1], "'self' data: blob:");
     assert.deepEqual(policy.split(/\r?\n/).filter(line=>line==='/*'),['/*']);
     assert.match(policy,/Cache-Control: no-store/);
-    assert.match(policy,/script-src 'self' 'sha256-/);
+    for (const bootstrap of ['start()', 'showPolicy()']) {
+      const digest = createHash('sha256').update(bootstrap).digest('base64');
+      assert.ok(policy.includes(`'sha256-${digest}'`));
+    }
   }
 });
 

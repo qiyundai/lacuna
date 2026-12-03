@@ -17,8 +17,7 @@ export default defineConfig({
       alias: { '$lib': './src/lib' },
       adapter: adapter({
         pages: process.env.LACUNA_BUILD_DIR || 'build',
-        assets: process.env.LACUNA_BUILD_DIR || 'build',
-        fallback: 'index.html'
+        assets: process.env.LACUNA_BUILD_DIR || 'build'
       }),
       compilerOptions: { runes: ({filename}) => filename.split(/[/\\]/).includes('node_modules') ? undefined : true }
     })],

@@ -24,10 +24,15 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/fixture.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(await readFile('.test-output/web-fixture.js')); return; }
     let path = resolve(directory, '.' + decodeURIComponent(url.pathname));
     if (!path.startsWith(directory + sep) && path !== directory) { res.writeHead(403); res.end(); return; }
+    if (path === directory) path = resolve(directory, 'index.html');
+    else if (!extname(path)) path += '.html';
     const info = await stat(path).catch(() => null);
-    if (!info?.isFile()) path = resolve(directory, 'index.html');
+    if (!info?.isFile()) {
+      path = resolve(directory, '404.html');
+      res.statusCode = 404;
+    }
     if (mediaTypes.has(extname(path))) return await serveMedia(req, res, path, info.size);
-    res.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png':'image/png', '.ico':'image/x-icon', '.json':'application/json', '.glb':'model/gltf-binary', '.woff2': 'font/woff2' })[extname(path)] ?? 'application/octet-stream');
+    res.setHeader('Content-Type', ({ '.html': 'text/html', '.xml': 'application/xml', '.txt': 'text/plain', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png':'image/png', '.ico':'image/x-icon', '.json':'application/json', '.glb':'model/gltf-binary', '.woff2': 'font/woff2' })[extname(path)] ?? 'application/octet-stream');
     res.end(req.method === 'HEAD' ? undefined : await readFile(path));
   } catch { res.writeHead(500); res.end('Preview unavailable'); }
 });
