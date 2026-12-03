@@ -24,12 +24,12 @@ export function buildingFront({model,site,doors}:WaterfrontLot,box:Box3){
   return {normal,target,height,width:Math.abs(normal.z)*size.x+Math.abs(normal.x)*size.z};
 }
 
-export function facadeView(front:ReturnType<typeof buildingFront>,fov:number,aspect:number,room?:Vector3,neighbors:Box3[]=[]){
+export function facadeView(front:ReturnType<typeof buildingFront>,fov:number,aspect:number,room?:Vector3,neighbors:Box3[]=[],framing=.58){
   const {normal,width,height}=front;
   const target=room?.clone()??front.target.clone();
   if(room)target.addScaledVector(normal,front.target.clone().sub(room).dot(normal));
   const halfFrame=Math.tan(MathUtils.degToRad(fov)*.5);
-  const distance=room?Math.max(7,5/aspect):Math.max(7,.58*Math.max(height,width/aspect)/halfFrame);
+  const distance=room?Math.max(7,5/aspect):Math.max(7,framing*Math.max(height,width/aspect)/halfFrame);
   const ray=new Ray(),hit=new Vector3(),up=new Vector3(0,1,0);
   let eye=target.clone(),best=Infinity;
   for(const angle of [0,.28,-.28,.54,-.54]){
