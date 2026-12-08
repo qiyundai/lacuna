@@ -135,5 +135,8 @@ export function wovenLinen(span:number,rise:number,wind:T.IUniform<number>) {
       '#include <beginnormal_vertex>\n vec3 slope=(linenWave(position+vec3(0.,0.,.05))-linenWave(position))/.05;objectNormal.z-=dot(objectNormal,slope);');
   };
   geometry.computeBoundingSphere();geometry.boundingSphere!.radius+=3.3;
-  const mesh=new T.Mesh(geometry,material);mesh.customDepthMaterial=depth;mesh.castShadow=true;mesh.receiveShadow=true;return mesh;
+  const mesh=new T.Mesh(geometry,material);
+  mesh.customDepthMaterial=depth;
+  mesh.castShadow=true;
+  return mesh;
 }

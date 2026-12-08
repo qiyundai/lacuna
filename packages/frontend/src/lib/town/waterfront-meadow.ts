@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { meadowPigment } from './meadow-pigment.js';
 import { coastalBreeze } from './coastal-breeze.js';
+import { addFoliageScattering } from './foliage-scattering.js';
 
 function hash(x:number,z:number) {
   let h=Math.imul(x,374761393)+Math.imul(z,668265263);
@@ -85,6 +86,7 @@ export function createMeadow(ground:T.BufferGeometry,rows:number,eye:T.Vector3,h
         uniform float snowCover;uniform vec3 lawnEye; uniform vec2 bladeRange; uniform vec4 maskBounds;
         uniform sampler2D pavingMask;
         varying vec2 bladeUv;
+        varying float bladeTranslucency;
       `+shader.vertexShader.replace('#include <beginnormal_vertex>',`
         vec2 samplePoint=fract(uv+scatter.xy);
         float u=sqrt(samplePoint.x);
@@ -114,13 +116,15 @@ export function createMeadow(ground:T.BufferGeometry,rows:number,eye:T.Vector3,h
         vec3 transformed=root+vec3(bend.x,position.y*lengthScale*curl/angle-.009,bend.y);
         vColor.rgb*=meadowPigment(worldRoot.xz,stand,worldRoot.y)*mix(.95,1.10,gust*bladeSection);
         vColor.rgb=mix(vColor.rgb,vec3(.62,.67,.69),snowCover*.87*bladeSection);
+        bladeTranslucency=mix(.16,.80,bladeSection)*(1.-snowCover);
       `);
-      shader.fragmentShader='uniform sampler2D lawnTexture; varying vec2 bladeUv;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+      shader.fragmentShader='uniform sampler2D lawnTexture; varying vec2 bladeUv; varying float bladeTranslucency;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
         #include <color_fragment>
         float fiber=texture2D(lawnTexture,bladeUv).g;
         diffuseColor.rgb*=.84+.56*fiber;
       `).replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\n normal*=faceDirection;');
     };
+    addFoliageScattering(material,'bladeTranslucency');
     return {...layer,material};
   });
   const cols=pos.count/rows;

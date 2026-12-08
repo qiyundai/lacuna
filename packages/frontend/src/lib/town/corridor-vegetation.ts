@@ -7,6 +7,7 @@ import type { ValleyLighting } from './bay-world.js';
 import { crownNeighbors, woodlandBoughs, type WoodlandTree } from './woodland-boughs.js';
 import { meadowPigment } from './meadow-pigment.js';
 import { coastalBreeze } from './coastal-breeze.js';
+import { addFoliageScattering } from './foliage-scattering.js';
 import type { Gouache } from './gouache.js';
 import { shoreline, riverWidth, valleyOrigin } from './valley-river.js';
 
@@ -178,6 +179,7 @@ export function corridorGrass(height:Surface,hasTownLawn:(x:number,z:number)=>bo
     shader.vertexShader=coastalBreeze+meadowPigment+`
       uniform vec3 meadowEye;uniform float snowCover;
       attribute vec4 growth,habitat;
+      varying float bladeTranslucency;
     `+shader.vertexShader.replace('#include <beginnormal_vertex>',`
       vec3 root=growth.xyz;
       float fade=1.-smoothstep(80.,${drawDistance.toFixed(1)},distance(root,meadowEye));
@@ -195,10 +197,12 @@ export function corridorGrass(height:Surface,hasTownLawn:(x:number,z:number)=>bo
       transformed+=root;
       vColor.rgb*=meadowPigment(root.xz,habitat.w,root.y)*(.92+.15*growth.w);
       vColor.rgb=mix(vColor.rgb,vec3(.58,.66,.67),snowCover*smoothstep(.10,.46,position.y));
+      bladeTranslucency=mix(.16,.80,smoothstep(.03,.42,position.y))*(1.-snowCover);
     `);
-    shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>',
+    shader.fragmentShader='varying float bladeTranslucency;\n'+shader.fragmentShader.replace('#include <normal_fragment_begin>',
       '#include <normal_fragment_begin>\n normal*=faceDirection;');
   };
+  addFoliageScattering(material,'bladeTranslucency');
   const ring=tileRing(28,Math.ceil(drawDistance/28),west,east,(i,j)=>{
     const roots:number[]=[],habitats:number[]=[],box=new T.Box3(),pt=new T.Vector3();
     for(let patchX=0;patchX<7;patchX++)for(let patchZ=0;patchZ<7;patchZ++){

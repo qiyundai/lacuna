@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { stirCanopy, treeFlex } from './coastal-breeze.js';
 import { leafBrushCoordinates, leafBrushPigment, type Gouache } from './gouache.js';
+import { addFoliageScattering } from './foliage-scattering.js';
 import forms from './moss-trees.json';
 
 const crowns=[0x61845c,0x597e59,0x486b55].map(hex=>new T.Color(hex));
@@ -74,6 +75,7 @@ export function coastalTrees(clock:T.IUniform<number>,paint?:Gouache,snowCover:T
     shader.fragmentShader=crownSnowPigment+'varying vec4 snowBranch;\n'+shader.fragmentShader
       .replace('#include <color_fragment>','#include <color_fragment>\n if(snowCover>.001)diffuseColor.rgb=crownSnowPigment(diffuseColor.rgb,snowBranch.xyz,snowBranch.w);');
   };
+  addFoliageScattering(material,'snowBranch.w*(1.-snowCover)');
   const shapes=forms.map((_,species)=>coastalTreeGeometry(species,0));
   const trees=shapes.map(shape=>{
     const model=new T.Group();model.add(new T.Mesh(shape,material));return model;
