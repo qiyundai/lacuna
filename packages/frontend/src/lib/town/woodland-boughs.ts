@@ -5,6 +5,7 @@ import type { ValleyLighting } from './bay-world.js';
 import { coastalTreeGeometry, crownSnowPigment } from './coastal-flora.js';
 import { canopySway, treeFlex } from './coastal-breeze.js';
 import { leafBrushCoordinates, leafBrushPigment, type Gouache } from './gouache.js';
+import { foliageTransmission } from './foliage-scattering.js';
 import { boughStart, boughEnd, farCrownStart, farCrownEnd, woodlandEnd, treeDither } from './tree-dither.js';
 
 export type WoodlandTree={ix:number;iz:number;x:number;y:number;z:number;size:number;species:number;yaw:number;spread:number};
@@ -59,6 +60,7 @@ export function woodlandBoughs(lighting:ValleyLighting,clock:T.IUniform<number>,
         uniform float seconds;
         ${canopySway}
         ${crownSnowPigment}
+        ${foliageTransmission}
         attribute vec3 position1,normal1,position2,normal2;
         attribute vec4 tint,tint1,tint2;
         ${paint?'varying vec3 leafBrush;'+leafBrushCoordinates:''}
@@ -102,7 +104,10 @@ export function woodlandBoughs(lighting:ValleyLighting,clock:T.IUniform<number>,
           n=normalize(mat3(modelMatrix)*n);
           vec3 foliage=snowCover>.001?crownSnowPigment(pigment.rgb,p,pigment.a):pigment.rgb;
           ambient=foliage*mix(groundColor,skyColor,.5+.5*n.y)/3.14159265;
-          direct=foliage*sunColor*max(0.,dot(n,sunDir))/3.14159265;
+          float facing=dot(n,sunDir);
+          float backlight=max(0.,dot(normalize(trunk+local-cameraPosition),sunDir));
+          vec3 transmitted=foliageTransmission(foliage,facing,backlight,pigment.a*(1.-snowCover));
+          direct=(foliage*max(0.,facing)+transmitted)*sunColor/3.14159265;
           shade=max(intercepted(northCrown,local),intercepted(southCrown,local));
           vec4 mvPosition=viewMatrix*vec4(trunk+local,1.);
           gl_Position=projectionMatrix*mvPosition;
