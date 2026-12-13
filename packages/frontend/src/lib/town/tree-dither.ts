@@ -1,7 +1,8 @@
 import * as T from 'three';
 
-export const boughStart=56,boughEnd=100;
-export const farCrownStart=480,farCrownEnd=740,woodlandEnd=2370;
+const coarse=globalThis.matchMedia?.('(pointer: coarse)').matches;
+export const boughStart=coarse?40:56,boughEnd=coarse?72:100;
+export const farCrownStart=coarse?320:480,farCrownEnd=coarse?500:740,woodlandEnd=2370;
 export const fullDetailEnd=1.24,reducedDetailStart=.76;
 
 export const treeDither=`

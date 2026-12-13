@@ -33,7 +33,8 @@ export function courtTemplates(shop:Workshop,props:Map<keyof typeof yardProps,T.
     const scale=widths[kind]/Math.max(size.x,size.z);
     const model=new T.Group();
     model.add(source);
-    source.position.sub(new T.Vector3(mid.x,bounds.min.y,mid.z));
+    const ground=kind==='studio'||kind==='shed'?0:bounds.min.y;
+    source.position.sub(new T.Vector3(mid.x,ground,mid.z));
     model.scale.setScalar(scale);
     templates.set(kind,{model,width:size.x*scale+.15,depth:size.z*scale+.15});
   }
@@ -57,7 +58,7 @@ export async function loadGardenPlants(wind={value:0}){
       const key=name+source.name;
       let pigment=pigments.get(key);
       if(!pigment){
-        pigment=new T.MeshStandardMaterial({color:source.name==='colorYellow'?'#f3ce85':'#719052',roughness:.95,side:T.DoubleSide});
+        pigment=new T.MeshStandardMaterial({name:source.name,color:source.name==='colorYellow'?'#ffffff':'#719052',roughness:.95,side:T.DoubleSide});
         stirGroundPlants(pigment,wind,name.startsWith('flower')?.24:.13);
         pigments.set(key,pigment);
       }
@@ -107,9 +108,10 @@ function strip(target:Strip,rows:T.Vector3[][]){
   }
 }
 
-export function gardenClearance(){
+export function gardenClearance(resolution=2){
   const occupied=new Map<number,Set<number>>();
   function mark(x:number,z:number,radius:number){
+    x*=resolution;z*=resolution;radius*=resolution;
     for(let i=Math.floor(x-radius);i<=Math.floor(x+radius);i++){
       let row=occupied.get(i);
       if(!row){row=new Set();occupied.set(i,row);}
@@ -117,13 +119,14 @@ export function gardenClearance(){
     }
   }
   function overlaps(x:number,z:number,rx:number,rz:number){
+    x*=resolution;z*=resolution;rx*=resolution;rz*=resolution;
     for(let i=Math.floor(x-rx);i<=Math.floor(x+rx);i++){
       const row=occupied.get(i);
       if(row)for(let j=Math.floor(z-rz);j<=Math.floor(z+rz);j++)if(row.has(j))return true;
     }
     return false;
   }
-  return {mark,overlaps,has:(x:number,z:number)=>occupied.get(Math.floor(x))?.has(Math.floor(z))??false};
+  return {mark,overlaps,has:(x:number,z:number)=>occupied.get(Math.floor(x*resolution))?.has(Math.floor(z*resolution))??false};
 }
 
 export function cutBuildingPlots(lots:WaterfrontLot[],walks:ReturnType<typeof gardenClearance>){
@@ -151,8 +154,19 @@ export function cutBuildingPlots(lots:WaterfrontLot[],walks:ReturnType<typeof ga
   };
 }
 
+function courtyardPaving({model,footprint,site}:WaterfrontLot){
+  const inverse=model.matrixWorld.clone().invert(),local=new T.Vector3();
+  const apron=site.kind==='market'||site.kind==='wharf'?.85:.38;
+  return (point:T.Vector3)=>{
+    local.copy(point).applyMatrix4(inverse);
+    const dx=Math.max(0,footprint.min.x-local.x,local.x-footprint.max.x)*model.scale.x;
+    const dz=Math.max(0,footprint.min.y-local.z,local.z-footprint.max.y)*model.scale.z;
+    return 1-T.MathUtils.smoothstep(Math.hypot(dx,dz),0,apron*2);
+  };
+}
+
 export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:ReturnType<typeof courtTemplates>,neighborhoods:Neighborhoods,bankSide:Bank,from:number,to:number,lots:WaterfrontLot[],streets:T.Vector3[][],
-  reserved:ReturnType<typeof gardenClearance>,grade:ReturnType<typeof cutBuildingPlots>,buildings:T.Box3[],ground:T.Group,planting:T.Group,details:T.Group,mow:(x:number,z:number,r:number)=>void,
+  reserved:ReturnType<typeof gardenClearance>,grade:ReturnType<typeof cutBuildingPlots>,buildings:T.Box3[],paving:ReturnType<typeof gardenClearance>,ground:T.Group,planting:T.Group,details:T.Group,mow:(x:number,z:number,r:number)=>void,
   streetFurnishing?: (key:number)=>T.Group|undefined){
   const outward=bankSide===0?1:-1;
   const fixtures=gardenClearance();
@@ -169,13 +183,37 @@ export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Re
     }
   }
   const batches=new Map<T.Material,Strip>();
+  const courtWeights:number[]=[];
   function surface(material:T.Material,rows:T.Vector3[][]){
     let batch=batches.get(material);
     if(!batch){batch={position:[],uv:[],index:[]};batches.set(material,batch);}
     strip(batch,bankSide===0?rows:rows.map(row=>[...row].reverse()));
   }
+  function raisedBed(center:T.Vector3,radius:number,seed?:number){
+    const planter=seed===undefined;
+    const segments=planter?10:24,top=center.y+(planter?.27:.19);
+    const edge:T.Vector3[][]=[];
+    const soil=batches.get(shop.materials.gardenEarth)??{position:[],uv:[],index:[]};
+    batches.set(shop.materials.gardenEarth,soil);
+    const base=soil.position.length/3;
+    soil.position.push(center.x,top,center.z);
+    soil.uv.push(center.x*.48,center.z*.48);
+    for(let j=0;j<segments;j++){
+      const angle=j*2*Math.PI/segments;
+      const spread=seed===undefined?radius:radius*(1+.12*Math.sin(3*angle+seed));
+      const x=center.x+spread*Math.cos(angle),z=center.z+spread*(planter?1:.79)*Math.sin(angle);
+      edge.push([new T.Vector3(x,Math.min(center.y-.45,landHeight(x,z)-.15),z),new T.Vector3(x,top,z)]);
+      soil.position.push(x,top,z);
+      soil.uv.push(x*.48,z*.48);
+      soil.index.push(base,base+1+(j+1)%segments,base+1+j);
+    }
+    edge.push(edge[0]!);
+    surface(planter?shop.materials.coping:shop.materials.ashlar,bankSide?edge.reverse():edge);
+    fixtures.mark(center.x,center.z,radius);
+    return top;
+  }
   function open(x:number,z:number,r:number){
-    return !reserved.has(x,z)&&!fixtures.overlaps(x,z,r,r)&&!footprints.get(Math.floor(x/12))?.some(b=>x>b.min.x-r&&x<b.max.x+r&&z>b.min.z-r&&z<b.max.z+r);
+    return !reserved.overlaps(x,z,r,r)&&!fixtures.overlaps(x,z,r,r)&&!footprints.get(Math.floor(x/12))?.some(b=>x>b.min.x-r&&x<b.max.x+r&&z>b.min.z-r&&z<b.max.z+r);
   }
   function courtWalk(q:T.Vector3,angle:number,width:number,depth:number){
     const tile=Math.floor(q.x/8),cs=Math.cos(angle),sn=Math.sin(angle);
@@ -198,10 +236,18 @@ export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Re
     }
   }
   const patches=new Map<number,T.Matrix4[][]>(),sprig=new T.Object3D();
+  const blossoms=new Map<number,T.Color[]>();
+  const petals=['#fff5d6','#ffae99','#fffdf7','#ffd38a','#eba4bd'].map(hex=>new T.Color(hex));
   function plant(kind:number,x:number,y:number,z:number,size:number,seed:number){
     const tile=Math.floor(x/24),patch=patches.get(tile)??[[],[]];
     sprig.position.set(x-tile*24-12,y,z);sprig.rotation.y=seed*2.4;sprig.scale.setScalar(size);sprig.updateMatrix();
     patch[kind]!.push(sprig.matrix.clone());patches.set(tile,patch);
+    if(kind===0){
+      const colors=blossoms.get(tile)??[];
+      const bed=Math.floor(x/3)*31+Math.floor(z/3)*17;
+      colors.push(petals[T.MathUtils.euclideanModulo(bed+Number(seed%5===0),petals.length)]!);
+      blossoms.set(tile,colors);
+    }
   }
   const cells=new Map<string,{column:number;lane:number;lot?:WaterfrontLot}>();
   for(const lot of lots){
@@ -224,6 +270,7 @@ export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Re
     const nearby=buildings.filter(b=>b.max.x>=center-10&&b.min.x<=center+10);
     const depth=(x:number)=>lane<0?43+.9*Math.sin(x*.11):laneDepth(x,lane);
     const quay=lane===3, garden=!lot||lot.site.kind==='pines';
+    const pavingAt=garden?undefined:courtyardPaving(lot);
     const shared=sharedPlace(neighborhoods.get(districtKey({column,lane,bank:bankSide})));
     if(quay && !lot && !shared)continue;
     const west=cells.has((column-1)+','+lane),east=cells.has((column+1)+','+lane);
@@ -251,19 +298,30 @@ export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Re
     for(let i=0;i<=16;i++){
       const u=i/16,row=Array.from({length:9},(_,j)=>point(u,j/8));
       const front=row[8]!;
-      const foot=new T.Vector3(front.x,Math.min(front.y-.12,landHeight(front.x,front.z+outward*.24)-.18),front.z+outward*.24);
+      const foot=new T.Vector3(front.x,Math.min(front.y-.36,landHeight(front.x,front.z+outward*.24)-.48),front.z+outward*.24);
       rows.push(row);
       faces.push([front,foot]);
       caps.push([new T.Vector3(front.x,front.y+.025,front.z-outward*.15),new T.Vector3(front.x,front.y+.03,front.z+outward*.09)]);
       verges.push([row[0]!.clone(),point(u,.10)]);
       for(const p of verges[i]!)p.y+=.035;
-      if(!garden)for(let j=0;j<row.length;j+=2)mow(row[j]!.x,row[j]!.z,1.05);
+      if(pavingAt)for(let j=0;j<row.length;j++){
+        const p=row[bankSide?row.length-1-j:j]!;
+        const weight=pavingAt(p);
+        courtWeights.push(weight);
+        if(weight<.2)continue;
+        mow(p.x,p.z,1.08);
+        if(i>0&&i<16&&j>0&&j<8)paving.mark(p.x,p.z,.55);
+      }
     }
-    if(!quay||lot)surface(garden&&!quay?shop.materials.gardenEarth:shop.materials.court,rows);
-    if(!quay||lot){
-      surface(shop.materials.ashlar,faces);
-      surface(shop.materials.coping,caps);
-    }
+    surface(garden?shop.materials.gardenEarth:shop.materials.court,rows);
+    surface(shop.materials.ashlar,faces);
+    const skirt=(edge:T.Vector3[])=>surface(shop.materials.ashlar,edge.map(p=>[
+      p,new T.Vector3(p.x,Math.min(p.y-.36,landHeight(p.x,p.z)-.48),p.z)
+    ]));
+    skirt(rows.map(row=>row[0]!).reverse());
+    skirt(rows[0]!);
+    skirt([...rows[16]!].reverse());
+    if(!quay||lot)surface(shop.materials.coping,caps);
     if(garden&&!quay)surface(shop.materials.gravel,verges);
     function surfacePoint(u:number,v:number){
       const along=T.MathUtils.clamp(u,0,1)*16,across=T.MathUtils.clamp(v,0,1)*8;
@@ -276,6 +334,18 @@ export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Re
       }
       if(a+b<=1)return left[j]!.clone().multiplyScalar(1-a-b).addScaledVector(right[j]!,a).addScaledVector(left[j+1]!,b);
       return right[j+1]!.clone().multiplyScalar(a+b-1).addScaledVector(left[j+1]!,1-a).addScaledVector(right[j]!,1-b);
+    }
+    if(lot?.site.kind==='pines'){
+      const model=lot.model;
+      for(const tree of model.children){
+        if(tree.userData.treeSpecies===undefined)continue;
+        const at=model.localToWorld(tree.position.clone());
+        const u=(at.x-center)/12.56+.5;
+        const left=surfacePoint(u,0),right=surfacePoint(u,1);
+        const ground=surfacePoint(u,(at.z-left.z)/(right.z-left.z));
+        tree.position.y=ground.y-model.position.y-.035;
+        fixtures.mark(at.x,at.z,.48);
+      }
     }
     if(shared && ((column+lane)%2===0 || quay || shared.place==='marketCourt' || shared.place==='goodsYard')){
       for(const [index,kind] of yards[shared.place].slice(0,shared.stage).entries()){
@@ -315,7 +385,7 @@ export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Re
         let placed = false;
         for (const v of [.76,.58,.40,.25]) {
           const q = surfacePoint(u,v);
-          if (q.y < .5 || !open(q.x,q.z,radius) || reserved.overlaps(q.x,q.z,radius,radius)) continue;
+          if (q.y < .5 || !open(q.x,q.z,radius)) continue;
           const du=radius/12.56, dv=radius/Math.max(1,Math.abs(surfacePoint(u,1).z-surfacePoint(u,0).z));
           if (u-du<0 || u+du>1 || v-dv<0 || v+dv>1) continue;
           const heights=[-1,1].flatMap(a=>[-1,1].map(b=>surfacePoint(u+a*du,v+b*dv).y));
@@ -330,50 +400,56 @@ export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Re
         if(placed) break;
       }
     }
-    if(lot&&!quay){
+    if(lot&&!garden&&!quay){
       let best:T.Vector3|undefined,bestRadius=0;
       for(let i=1;i<16;i++)for(let j=1;j<8;j++){
         const q=rows[i]![j]!;
-        if(!open(q.x,q.z,.43))continue;
+        if(bestRadius>=2.25||!open(q.x,q.z,Math.max(.86,bestRadius)))continue;
         let radius=2.25;
         for(const b of nearby)radius=Math.min(radius,Math.hypot(Math.max(b.min.x-q.x,0,q.x-b.max.x),Math.max(b.min.z-q.z,0,q.z-b.max.z)));
-        while(radius>.85&&[0,1,2,3,4,5,6,7].some(k=>reserved.has(q.x+Math.cos(k*Math.PI/4)*radius,q.z+Math.sin(k*Math.PI/4)*radius)))radius-=.3;
+        while(radius>bestRadius&&radius>.85&&!open(q.x,q.z,radius))radius-=.20;
         if(radius>bestRadius){bestRadius=radius;best=q;}
       }
       if(best&&bestRadius>.85){
         const bed=best,r=bestRadius*.8;
-        const bedTop:T.Vector3[][]=[],rim:T.Vector3[][]=[];
-        for(let i=0;i<=24;i++){
-          const angle=i*Math.PI/12,spread=r*(1+.12*Math.sin(3*angle+seed));
-          const x=bed.x+spread*Math.cos(angle),z=bed.z+spread*.79*Math.sin(angle);
-          const top=bed.y+.19;
-          bedTop.push([new T.Vector3(x,top,z),new T.Vector3(bed.x,top,bed.z)]);
-          rim.push([new T.Vector3(x,Math.min(landHeight(x,z)-.12,top-.25),z),new T.Vector3(x,top,z)]);
-        }
-        surface(shop.materials.gardenEarth,bedTop);surface(shop.materials.ashlar,rim);
-        shop.tree(planting,bed.x,bed.y+.16,bed.z,3.2+bestRadius*.85,seed-seed%3+1);
+        const top=raisedBed(bed,r,seed);
+        const crown=Math.min(bestRadius*2.02,4.35);
+        shop.tree(planting,bed.x,top,bed.z,crown,seed);
         for(let k=0;k<24;k++){
-          const angle=k*2.4,radius=r*Math.sqrt((k+.5)/24);
-          plant(k%3===0?1:0,bed.x+Math.cos(angle)*radius,bed.y+.19,bed.z+Math.sin(angle)*radius*.79,1.2,seed+k);
+          const angle=k*2.4,radius=r*(.24+.60*Math.sqrt((k+.5)/24));
+          plant(k%3===0?1:0,bed.x+Math.cos(angle)*radius,top,bed.z+Math.sin(angle)*radius*.79,1.05+.26*Math.sin(seed+k),seed+k);
         }
       }
     }
+    let planters=0;
     for(let i=0;i<(garden?70:22);i++){
       const bits=Math.imul(hashPage(seed+'/'+i),0x85ebca6b);
       const h=(bits^(bits>>>16))>>>0,u=(.5+(h&1023))/1024,v=(.5+((h>>>10)&1023))/1024;
       const q=surfacePoint(u,v);
       if(!open(q.x,q.z,.24)||q.y<-.28)continue;
-      if(!garden && v>.86)continue;
-      if(garden && !quay && i<6 && v>.15 && open(q.x,q.z,1.3)){
-        shop.tree(planting,q.x,q.y,q.z,3.8+(h>>>24)/95,h-h%3+i%2);
-      }else if(i%(garden?4:6)===0&&!quay&&open(q.x,q.z,.65)){
-        shop.tree(planting,q.x,q.y,q.z,(garden?1.02:.62)+(h>>>24)/220,h-h%3+1);
+      if(pavingAt&&pavingAt(q)>.15){
+        if(planters>=3||v>.86||v<.13||u<.06||u>.94||q.y<.4||!open(q.x,q.z,.56))continue;
+        const radius=.38+(h>>>24)/1600,top=raisedBed(q,radius);
+        for(let j=0;j<8;j++){
+          const angle=j*2.4,r=radius*.25*Math.sqrt(j);
+          plant(j%3===0?1:0,q.x+r*Math.cos(angle),top,q.z+r*Math.sin(angle),.95+(h>>>24)/450,h+j);
+        }
+        planters++;
+        continue;
+      }
+      const height=3.4+(h>>>24)/105;
+      if(!quay && i<(garden?9:2) && v>.15 && open(q.x,q.z,height*.52)){
+        shop.tree(planting,q.x,q.y,q.z,height,h);
+        fixtures.mark(q.x,q.z,.35);
+      }else if(i%(garden?4:9)===0&&q.y>.35&&open(q.x,q.z,1.1)){
+        shop.tree(planting,q.x,q.y,q.z,1.02+(h>>>24)/220,h-h%3+1);
+        fixtures.mark(q.x,q.z,.28);
       }else{
-        const kind=quay||i%4===0?1:0;
-        const scale=kind===1?.84+(h>>>24)/450:1.25+(h>>>24)/245;
+        const kind=i%4===0?1:0;
+        const scale=quay?.88+(h>>>24)/520:kind===1?.84+(h>>>24)/450:1.25+(h>>>24)/245;
         for(let k=0;k<4;k++){
           const s=surfacePoint(u+.026*Math.sin(h+k*2),v+.053*Math.cos(h+k*2));
-          if(open(s.x,s.z,.1))plant(kind,s.x,s.y,s.z,scale,h+k);
+          if(s.y>.04&&open(s.x,s.z,.1)&&(!pavingAt||pavingAt(s)<.15))plant(kind,s.x,s.y,s.z,scale,h+k);
         }
       }
     }
@@ -413,6 +489,8 @@ export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Re
         part.updateMatrix();
         const instances=new T.InstancedMesh(part.geometry,part.material,transforms.length);
         transforms.forEach((placement,i)=>instances.setMatrixAt(i,matrix.multiplyMatrices(placement,part.matrix)));
+        if(kind===0&&part.material.name==='colorYellow')
+          blossoms.get(tile)!.forEach((color,i)=>instances.setColorAt(i,color));
         instances.receiveShadow=true;stand.add(instances);
       }
     });
@@ -423,6 +501,7 @@ export function* landscapeWaterfront(shop:Workshop,plants:T.Group[],templates:Re
     yield;
     const g=new T.BufferGeometry();
     g.setIndex(data.index);g.setAttribute('position',new T.Float32BufferAttribute(data.position,3));
+    if(material===shop.materials.court)g.setAttribute('paving',new T.Float32BufferAttribute(courtWeights,1));
     g.setAttribute('uv',new T.Float32BufferAttribute(data.uv,2));g.computeVertexNormals();
     const mesh=new T.Mesh(g,material);mesh.receiveShadow=true;mesh.castShadow=true;ground.add(mesh);
   }

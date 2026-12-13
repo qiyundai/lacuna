@@ -36,7 +36,7 @@ export function roomLighting(){
           household=instanceColor.rg;
           ${proxy?`facadePoint=position;facadeNormal=normal;
             float span=abs(normal.x)>.5?length(instanceMatrix[2].xyz):length(instanceMatrix[0].xyz);
-            facadeGrid=max(vec2(1.),floor(vec2(span/1.45,length(instanceMatrix[1].xyz)/1.7)+.5));`:'float threshold=fract(household.x+roomThreshold);'+roomEmission+'roomColor=emission;'}
+            facadeGrid=max(vec2(1.),floor(vec2(span/1.45,length(instanceMatrix[1].xyz)/1.7)+.5));`:'float threshold=fract(household.x+roomThreshold);'+roomEmission+'roomColor=emission*(.68+.44*color.g);'}
         `);
       shader.fragmentShader='varying vec3 roomColor;varying vec2 household;uniform vec3 occupancy;uniform float daylight;\n'+
         (proxy?'varying vec3 facadePoint,facadeNormal;varying vec2 facadeGrid;\n':'')+shader.fragmentShader.replace('#include <opaque_fragment>',`

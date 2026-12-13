@@ -205,7 +205,7 @@ export function station(p: Parts) {
   p.clock(0,3.77,1.93,.425);
   for (const x of [-.53, 0, .53])
     p.box('wood', x, 1.13, 1.81, .43, 1.99, .09);
-  for (const x of [-2.85, -1.42, 0, 1.42, 2.85]) {
+  for (const x of [-2.85, -1.42, 1.42, 2.85]) {
     p.box('iron', x, 1.09, 2.55, .086, 2.12, .086);
     p.rod('iron', p.vec(x, 1.69, 2.55), p.vec(x, 2.25, 1.81), .049);
   }
@@ -216,7 +216,7 @@ export function station(p: Parts) {
 
 export function civic(p: Parts) {
   foundation(p, 6.32, 3.64);
-  storey(p, 6.12, 3.46, 2.82, 'chalk', 'pilasters', true, 'fanlight', 0, false);
+  storey(p, 6.12, 3.46, 2.82, 'chalk', 'pilasters', true, 'fanlight', 0, false, .70);
   const firstTread=stoneFlight(p,3.27,3.01,-.20,0,.70,0);
   p.entrance(0,firstTread,2.98);
   roof(p, 6.44, 3.73, 2.84, .65, 'clay');

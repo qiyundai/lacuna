@@ -11,6 +11,7 @@ export const colors = {
   iron: '#3e5457', glass: '#50666c', honeyGlass: '#b5996f', seaGlass: '#8da9a7', amber: '#d59b56', glow: '#f2c88a', lantern: '#f2c88a',
   wood: '#674b3c', recess: '#363a39', slate: '#505b5a', clay: '#a96450',
   ochre: '#cd9d66', sage: '#93a797', chalk: '#d5c1a6', oxblood: '#97594e',
+  pine: '#315e57', lagoon: '#477b83', wine: '#873f3a', butter: '#ebce91',
   foliage: '#526d55', zinc: '#6d8390', verdigris: '#92aba0', crystal: '#b3d4c9'
 } as const;
 export type Pigment = keyof typeof colors;
@@ -50,8 +51,13 @@ function sculpt(width: number, depth: number, boxShape: T.BufferGeometry, rodSha
     const positions = shape.getAttribute('position');
     const glazing = color === 'glass' || color === 'seaGlass' || color === 'honeyGlass';
     const pane = glazing || warmPane;
+    const wall = surfaceKinds[color] === 1;
+    if (pane && !shape.boundingBox) shape.computeBoundingBox();
+    const base = shape.boundingBox?.min.y ?? 0;
+    const height = Math.max(.001, (shape.boundingBox?.max.y ?? 1) - base);
     for (let i = 0; i < positions.count; i++) {
-      const lift = pane ? 1 - .32 * (positions.getY(i) + .5) + .12 * positions.getX(i) : 1;
+      const lift = pane ? .53 + .72 * (positions.getY(i) - base) / height
+        : wall && shape === boxShape ? 1 - .24 * (positions.getY(i) + .5) : 1;
       rgb[i * 3] = tint.r * lift;
       rgb[i * 3 + 1] = tint.g * lift;
       rgb[i * 3 + 2] = tint.b * lift;
@@ -98,8 +104,8 @@ function sculpt(width: number, depth: number, boxShape: T.BufferGeometry, rodSha
       batches.hands.push(hand);
     }
   }
-  function relief(c: Pigment, path: T.Shape, thickness: number, x: number, y: number, z: number) {
-    const g = new T.ExtrudeGeometry(path, { depth: thickness, bevelEnabled: false, curveSegments: 12 });
+  function relief(c: Pigment, path: T.Shape, thickness: number, x: number, y: number, z: number, curveSegments = 12) {
+    const g = new T.ExtrudeGeometry(path, { depth: thickness, bevelEnabled: false, curveSegments });
     place(g, c, new T.Matrix4().makeTranslation(x, y, z));
     g.dispose();
   }
@@ -147,8 +153,8 @@ export function createModelWorkshop(width: number, depth: number, paint?: Gouach
     paintMaterial(finishes.metal, paint);
   }
   const boxShape = new T.BoxGeometry(1, 1, 1).toNonIndexed();
-  const rodShape = new T.CylinderGeometry(1, 1, 1, 10).toNonIndexed();
-  const sphere = new T.SphereGeometry(1, 12, 8).toNonIndexed();
+  const rodShape = new T.CylinderGeometry(1, 1, 1, 8).toNonIndexed();
+  const sphere = new T.SphereGeometry(1, 10, 7).toNonIndexed();
   const meshes: T.BufferGeometry[] = [];
 
   function module(build: (parts: ReturnType<typeof sculpt>) => void) {

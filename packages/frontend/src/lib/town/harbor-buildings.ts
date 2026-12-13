@@ -22,20 +22,25 @@ const upperWindows: Record<Street, readonly [WindowStyle, WindowStyle]> = {
   apartments: ['paired', 'oriel']
 };
 
-function stair(p: ModelTools) {
-  const count=Math.ceil(floorHeight/maxStairRise),rise=floorHeight/count,going=2.65/count;
-  const center=(step:number)=>1.75-(step+.5)*going;
-  for (let i=0;i<count;i++) {
-    const h=(i+1)*rise,z=center(i);
-    p.box('stone',0,h/2,z,.89,h,going+.012);
-    p.box('lintel',0,h-.018,z+going*.30,.95,.036,going*.63);
+function stair(p: ModelTools, rise: number) {
+  const count = Math.ceil(rise / maxStairRise);
+  const going = .20, half = .50, start = 1.93;
+  const edge = start + count * going;
+  const bottom = -rise - 3;
+  p.entrance(.75, .105 - rise, edge);
+  for (let i = 0; i < count; i++) {
+    const top = .105 - rise * (i + 1) / count;
+    const z = start + (i + .5) * going;
+    p.box('stone', .75, (bottom + top) / 2, z, 1.08, top - bottom, going);
+    p.box('lintel', .75, top - .0225, z + going * .36, 1.10, .045, .065);
   }
-  for (const x of [-.49, .49]) {
-    for (let post=0;post<4;post++) {
-      const i=Math.round((count-1)*post/3);
-      p.box('iron',x,(i+1)*rise+.28,center(i),.044,.56,.044);
+  for (const x of [.75 - half, .75 + half]) {
+    const first = p.vec(x, .68, start), last = p.vec(x, .68 - rise, edge);
+    p.rod('iron', first, last, .025);
+    for (const t of [0, .5, 1]) {
+      const point = first.clone().lerp(last, t);
+      p.box('iron', x, point.y - .35, point.z, .046, .70, .046);
     }
-    p.rod('iron',p.vec(x,rise+.56,center(0)),p.vec(x,floorHeight+.56,center(count-1)),.034);
   }
 }
 
@@ -121,17 +126,18 @@ export function createHarborBuildings(paint?: Gouache,clockHour?:T.IUniform<numb
     mesh.rotation.y = turn;
     g.add(mesh);
   }
-  function dwelling(kind: Street, floors: number, colorIndex: number, windowSeed: number, additions=0) {
+  function dwelling(kind: Street, floors: number, colorIndex: number, windowSeed: number, additions=0, rise=0) {
     const g = new T.Group(), color = streetColors[colorIndex % streetColors.length]!;
     const w = kind === 'apartments' ? 4.58 : 3, d = kind === 'apartments' ? 3.70 : 3.15;
     const pattern = kind === 'crescent' || kind === 'terraces' ? 'gallery' : kind === 'apartments' ? 'pilasters' : 'shutters';
     add(g, part('foot/' + w, p => foundation(p, w, d)));
+    if (rise) add(g, part('stair/' + rise, p => stair(p, rise)));
     for (let level = 0; level < floors; level++) {
       const ground = level === 0;
       const style = ground ? (pattern === 'shutters' ? 'sash' : 'fanlight') : upperWindows[kind][windowSeed % 2 === 0 ? 0 : 1];
       const phase = (windowSeed + level) % 3;
-      const key = [pattern, w, color, ground, style, phase].join('/');
-      const floor=part(key, p => storey(p, w, d, floorHeight, color, pattern, ground, style, phase));
+      const key = [pattern, w, color, ground, style, phase, ground && !!rise].join('/');
+      const floor=part(key, p => storey(p, w, d, floorHeight, color, pattern, ground, style, phase, !rise));
       const room=level-(floors-additions)+1;
       if(room>0)floor.name='Room floor '+room;
       add(g, floor, 0, level * floorHeight);
@@ -142,18 +148,29 @@ export function createHarborBuildings(paint?: Gouache,clockHour?:T.IUniform<numb
     else if (kind === 'apartments')
       add(g, part('mansard', p => { mansard(p, w + .18, d + .16); chimneypot(p, -1.30, .80, -.72); }), 0, top);
     else {
-      const material = colorIndex % 3 === 0 ? 'slate' : 'clay';
+      const material = (colorIndex + windowSeed) % 3 === 0 ? 'slate' : 'clay';
       const gable = kind === 'houses' || kind === 'steps';
       const cap = part('roof/' + gable + '/' + material, p => {
         const roofW = (gable ? d : w) + .22, roofD = (gable ? w : d) + .24;
         roof(p, roofW, roofD, .04, gable ? .97 : .64, material, gable ? .96 : .61);
         tileCourses(p, roofW, roofD, .04, gable ? .97 : .64, gable ? .96 : .61, material === 'slate');
-        chimneypot(p, roofW * .25, .59, -.35);
+        chimneypot(p, roofW * .25, gable ? .59 : .43, -.35);
         if (gable) {
-          for (const sign of [-1, 1]) {
-            p.box('chalk', sign * roofW * .479, .30, 0, .085, .43, .65);
-            p.box('recess', sign * roofW * .498, .32, 0, .045, .25, .31);
-          }
+          for (const side of [1, 3]) p.face(side, () => {
+            p.box('wood', 0, .36, -.025, .57, .49, .13);
+            p.box('recess', 0, .36, .045, .43, .37, .025);
+            for (let i = 0; i < 4; i++)
+              p.box('sage', 0, .24 + i * .085, .064, .44, .036, .052);
+            p.box('lintel', 0, .12, .045, .66, .065, .17);
+            const pediment = new T.Shape();
+            pediment.moveTo(-.40, .55);
+            pediment.lineTo(0, .77);
+            pediment.lineTo(.40, .55);
+            pediment.closePath();
+            p.relief('wood', pediment, .15, 0, 0, -.09);
+            for (const sign of [-1, 1])
+              p.rod('lintel', p.vec(sign * .40, .55, .065), p.vec(0, .77, .065), .045);
+          }, roofW / 2 - .028);
         }
       });
       add(g, cap, 0, top, 0, gable ? Math.PI / 2 : 0);
@@ -162,29 +179,21 @@ export function createHarborBuildings(paint?: Gouache,clockHour?:T.IUniform<numb
   }
   function street(kind: Street, seed: number, width: number, additions:number,district?:RiverDistrict) {
     const g = new T.Group(), apartments = kind === 'apartments';
-    const pitch = apartments ? 4.87 : kind === 'steps' ? 4.0 : 3.28;
+    const pitch = apartments ? 5.26 : kind === 'crescent' ? 3.86 : 3.48;
     const count = Math.max(1, Math.min(3, Math.round(width / pitch)));
+    const span = count * pitch;
+    g.scale.x = Math.min(1, 9.9 / span);
     for (let i = 0; i < count; i++) {
       const centered = i - (count - 1) / 2;
       const n = (seed >>> (i * 6)) % 43;
       const floors = apartments ? 4 + n % 2 : kind === 'steps' ? 2 + i : kind === 'crescent' ? 3 : 2 + n % 2;
-      const y = kind === 'steps' ? i * .33 : 0;
-      const z = kind === 'crescent' ? centered * centered * .39 : (n % 3) * .15;
-      const angle = kind === 'crescent' ? centered * .24 : (n % 3 - 1) * .033;
+      const rise = kind === 'steps' ? .4 + i * .25 : 0;
+      const z = kind === 'crescent' ? centered * centered * .28 : (n % 3) * .12;
+      const angle = kind === 'crescent' ? -centered * .15 : (n % 3 - 1) * .025;
       const tint=kind==='crescent'?seed:n,palette=district && districtColors[district];
       const color=palette?palette[tint%palette.length]!:tint%5;
-      add(g, dwelling(kind, floors+additions, color, (seed >>> (i*5+3)) % 6, additions), centered * pitch, y, z, angle);
-      if (kind === 'steps')
-        add(g, part('stair', stair), centered * pitch + 1.88, y, z + .05);
-    }
-    if (kind === 'steps' || kind === 'terraces' || (seed % 3 === 0 && kind === 'houses')) {
-      const annex = part('courtyard-studio', p => {
-        foundation(p, 2.55, 2.28);
-        storey(p, 2.55, 2.28, 1.74, 'chalk', 'shutters', true);
-        roof(p, 2.74, 2.47, 1.77, .58, 'slate');
-        tileCourses(p, 2.74, 2.47, 1.77, .58, .77, true);
-      });
-      add(g, annex, (count-1)*pitch/2+.68, .17, -3.0, Math.PI/2);
+      const home = dwelling(kind, floors+additions, color, (seed >>> (i*5+3)) % 6, additions, rise);
+      add(g, home, centered * pitch, rise, z, angle);
     }
     return g;
   }
@@ -217,15 +226,15 @@ export function createHarborBuildings(paint?: Gouache,clockHour?:T.IUniform<numb
         break;
       case 'beacon':
         add(g, part('lighthouse', landmarks.lighthouse));
-        add(g, dwelling('houses', 1, 1, seed), -2.14, 0, -1.30, -Math.PI/2);
+        add(g, dwelling('houses', 1, 1, seed), -3.91, 0, -.38);
         break;
       case 'belfry':
-        add(g, dwelling('crescent', 2, 3, seed), 1.04, 0, -.26);
-        add(g, part('belfry', landmarks.belfry), -1.28, 0, .74);
+        add(g, dwelling('crescent', 2, 3, seed), 1.50, 0, -.26);
+        add(g, part('belfry', landmarks.belfry), -1.89, 0, .48);
         break;
       case 'crane':
-        add(g, part('warehouse', landmarks.warehouse), -1.27, 0, -.84);
-        add(g, part('crane', landmarks.crane), 1.82, 0, 1.25, -.66);
+        add(g, part('warehouse', landmarks.warehouse), -2.13, 0, -.62);
+        add(g, part('crane', landmarks.crane), 2.69, 0, .64, -.28);
         break;
       default:
         add(g, part(kind, landmarks[kind]));

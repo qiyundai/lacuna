@@ -26,8 +26,8 @@ export function finishBuilding(material: T.MeshStandardMaterial, relief: T.Textu
       vec2 materialUv=orientation.y>.85?partPoint.xz:wall;
       float plaster=texture2D(surfaceRelief,materialUv*.42).r;
       if(kind>.5 && kind<1.5) {
-        skinHeight=.035*plaster;
-        diffuseColor.rgb*=.92+.16*plaster;
+        skinHeight=.018*plaster;
+        diffuseColor.rgb*=.965+.09*plaster;
       } else if(kind>1.5 && kind<2.5) {
         vec2 course=materialUv/vec2(.81,.34);
         course.x+=.5*mod(floor(course.y),2.);
@@ -45,7 +45,9 @@ export function finishBuilding(material: T.MeshStandardMaterial, relief: T.Textu
         float ridge=.5+.5*cos(6.28318*(tile.x+.5*mod(floor(tile.y),2.)));
         float detail=1.-smoothstep(.15,.54,max(fwidth(tile.x),fwidth(tile.y)));
         skinHeight=(lap*.045+ridge*.027)*detail;
-        diffuseColor.rgb*=1.+(.15*(lap-.5)+.10*(ridge-.5))*detail;
+        vec2 shingle=floor(vec2(tile.x+.5*mod(floor(tile.y),2.),tile.y));
+        float fired=fract(dot(shingle,vec2(.618,.382))+fract(shingle.x*.27)*shingle.y);
+        diffuseColor.rgb*=1.+(.18*(lap-.5)+.11*(ridge-.5)+.22*(fired-.5))*detail;
       }
       }
     `).replace('#include <normal_fragment_maps>', `

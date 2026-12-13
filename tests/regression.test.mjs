@@ -3,6 +3,7 @@ import './living-book.test.mjs';
 import './region.test.mjs';
 import './city-details.test.mjs';
 import './river-venues.test.mjs';
+import './waterfront-layout.test.mjs';
 import './citizens.test.mjs';
 import './harbor-residents.test.mjs';
 import './city-clock.test.mjs';
