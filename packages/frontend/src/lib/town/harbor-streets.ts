@@ -6,7 +6,7 @@ import { columnOf } from './river-neighborhoods.js';
 import { maxStairRise, minStairGoing } from './architectural-parts.js';
 
 export type DoorApproach = { threshold: T.Vector3; landing: T.Vector3; exit: T.Vector3 };
-export type WaterfrontLot = { site: Site; model: T.Group; doors: DoorApproach[]; gallery: T.Vector3[] };
+export type WaterfrontLot = { site: Site; model: T.Group; doors: DoorApproach[]; gallery: T.Vector3[]; footprint: T.Box2 };
 
 export const streetWidth = 1.34;
 const maxStreetGrade = .08;
@@ -42,15 +42,36 @@ function reserveBridgeFrontage(model:T.Group,station:number){
 export function placeLot(site: Site, model: T.Group,crossing?:number): WaterfrontLot {
   if(crossing!==undefined&&(site.lane===3||site.kind==='wharf'))reserveBridgeFrontage(model,crossing);
   model.updateMatrixWorld(true);
-  const doors: DoorApproach[] = [];
+  const inverse=model.matrixWorld.clone().invert();
+  const bounds=new T.Box3(),frame=new T.Matrix4(),partBounds=new T.Box3();
+  const entrances:T.Object3D[]=[];
   model.traverse(node => {
-    if (node.name !== 'Door threshold') return;
+    if (node instanceof T.Mesh && site.kind!=='pines') {
+      if(!node.geometry.boundingBox)node.geometry.computeBoundingBox();
+      frame.multiplyMatrices(inverse,node.matrixWorld);
+      bounds.union(partBounds.copy(node.geometry.boundingBox!).applyMatrix4(frame));
+    }
+    if (node.name==='Door threshold')entrances.push(node);
+  });
+  const footprint=new T.Box2(new T.Vector2(bounds.min.x,bounds.min.z),new T.Vector2(bounds.max.x,bounds.max.z));
+  if(!footprint.isEmpty()){
+    const extent=Math.max(-bounds.min.x,bounds.max.x);
+    const halfFrontage=site.kind==='wharf'?4.85:site.lane===3?3.75:5.12;
+    model.scale.x=Math.min(model.scale.x,halfFrontage/extent);
+    if(site.setback){
+      const offset=T.MathUtils.clamp(site.setback,bounds.max.z-3.40,3.0+bounds.min.z);
+      model.position.z+=(site.bank?1:-1)*(offset-site.setback);
+      model.position.y=Math.max(.75,landHeight(model.position.x,model.position.z));
+    }
+    model.updateMatrixWorld(true);
+  }
+  const doors:DoorApproach[]=entrances.map(node=>{
     const threshold = node.getWorldPosition(new T.Vector3());
     const landing = node.localToWorld(new T.Vector3(0,0,.74));
     const local = model.worldToLocal(landing.clone());
     const facing = node.getWorldDirection(new T.Vector3()).dot(model.getWorldDirection(new T.Vector3()));
     if (facing < .55 && site.kind!=='wharf') local.z = Math.max(local.z, 2.6);
-    doors.push({threshold, landing, exit: model.localToWorld(local)});
+    return {threshold, landing, exit: model.localToWorld(local)};
   });
   const exits=doors.map(door=>model.worldToLocal(door.exit.clone()));
   const toward=site.kind==='wharf'?-1:1;
@@ -68,7 +89,7 @@ export function placeLot(site: Site, model: T.Group,crossing?:number): Waterfron
       door.exit.y=door.landing.y;
       gallery[i]!.y=door.exit.y;
     }
-    return {site,model,doors,gallery};
+    return {site,model,doors,gallery,footprint};
   }
   let lift=0;
   for(const [a,b] of segments) {
@@ -83,34 +104,84 @@ export function placeLot(site: Site, model: T.Group,crossing?:number): Waterfron
     threshold.y+=lift; landing.y+=lift; exit.y+=lift;
     gallery[i]!.y+=lift;
   }
-  return {site,model,doors,gallery};
+  return {site,model,doors,gallery,footprint};
 }
 
-export function streetLine(lots: WaterfrontLot[], lane: number, junctions: number[] = []) {
+function streetCorridor(lots:WaterfrontLot[],lane:number,first:number,dx:number,count:number,outward:number) {
+  const lower=new Float64Array(count).fill(-Infinity);
+  const upper=new Float64Array(count).fill(Infinity);
+  const margin=streetWidth/2+.19;
+  for(const {model,site,footprint} of lots){
+    if(!footprint || footprint.isEmpty())continue;
+    const row=site.kind==='wharf'?3:site.lane;
+    if(row!==lane && row!==lane+1)continue;
+    const inland=row===lane && site.kind!=='wharf';
+    const {min,max}=footprint;
+    const xPad=margin/model.scale.x,zPad=margin/model.scale.z;
+    const corners=[[min.x-xPad,min.y-zPad],[max.x+xPad,min.y-zPad],[max.x+xPad,max.y+zPad],[min.x-xPad,max.y+zPad]]
+      .map(([x,z])=>new T.Vector3(x,0,z).applyMatrix4(model.matrixWorld));
+    for(let side=0;side<4;side++){
+      const a=corners[side]!,b=corners[(side+1)%4]!;
+      const start=Math.max(0,Math.ceil((Math.min(a.x,b.x)-first)/dx));
+      const end=Math.min(count-1,Math.floor((Math.max(a.x,b.x)-first)/dx));
+      if(a.x===b.x)continue;
+      for(let i=start;i<=end;i++){
+        const edge=outward*T.MathUtils.lerp(a.z,b.z,(first+i*dx-a.x)/(b.x-a.x));
+        if(inland)lower[i]=Math.max(lower[i]!,edge);
+        else upper[i]=Math.min(upper[i]!,edge);
+      }
+    }
+  }
+  return {lower,upper};
+}
+
+export function streetLine(lots: WaterfrontLot[], lane: number, junctions: number[] = [], bankLots=lots) {
   const bank=lots[0]?.site.bank??0, outward=bank===0?1:-1;
   const wharves=lots.filter(lot=>lot.site.kind==='wharf');
-  const doors = lots.filter(lot=>lot.site.kind!=='wharf').flatMap(lot => lot.doors);
-  const xs = lots.map(lot => lot.model.position.x).concat(doors.map(d => d.exit.x));
+  const doors = lots.filter(lot=>lot.site.kind!=='wharf').flatMap(lot => lot.doors)
+    .map(({exit})=>({x:exit.x,offset:outward*(exit.z-bankEdge(exit.x,bank))+1.42}));
+  const xs = lots.map(lot => lot.model.position.x).concat(doors.map(d => d.x));
   if (!xs.length) return [];
   const first = Math.min(Math.min(...xs)-2.1,...junctions), last = Math.max(Math.max(...xs)+2.1,...junctions);
-  const segments = Math.ceil((last-first)/.42);
+  const resolution=wharves.length?4:1;
+  const segments = Math.ceil((last-first)/.42)*resolution;
   const dx = (last-first)/segments;
-  const line: T.Vector3[] = [];
+  const {lower,upper}=streetCorridor(bankLots,lane,first,dx,segments+1,outward);
+  function constrain(i:number,z:number) {
+    const lo=lower[i]!,hi=upper[i]!;
+    return outward*(lo>hi?(lo+hi)/2:T.MathUtils.clamp(outward*z,lo,hi));
+  }
+  const stations: T.Vector3[] = [];
   for (let i=0; i<=segments; i++) {
     const x = first+i*dx;
     let offset = -laneDepth(x,lane)+4.6;
-    for (const {exit} of doors) {
-      const distance = Math.abs(x-exit.x);
-      offset = Math.max(offset, outward*(exit.z-bankEdge(exit.x,bank))+1.42-distance*.55);
-
-    }
+    for (const door of doors)offset=Math.max(offset,door.offset-Math.abs(x-door.x)*.55);
     for(const wharf of wharves){
       const half=wharf.site.ferryTerminal?5.4:3.24;
       const end=Math.max(0,Math.abs(x-wharf.model.position.x)-half-.8);
       offset=Math.min(offset,-4.75+end*.85);
     }
     const z = bankPosition(x,bank,-offset);
-    line.push(new T.Vector3(x,0,z));
+    stations.push(new T.Vector3(x,0,constrain(i,z)));
+  }
+  for(let pass=0;pass<8*resolution;pass++){
+    for(let j=1;j<segments;j++){
+      const i=pass%2?segments-j:j;
+      const center=(stations[i-1]!.z+stations[i+1]!.z)/2;
+      stations[i]!.z=constrain(i,T.MathUtils.lerp(stations[i]!.z,center,.75));
+    }
+  }
+  const line=[stations[0]!];
+  for(let i=1;i<stations.length;i++){
+    const a=line.at(-1)!,b=stations[i]!;
+    if(i%resolution && a.distanceToSquared(b)<.16){
+      const next=stations[i+1]!;
+      const z=T.MathUtils.lerp(a.z,next.z,(b.x-a.x)/(next.x-a.x));
+      if(Math.abs(constrain(i,z)-z)<.035)continue;
+    }
+    const steps=Math.ceil(a.distanceTo(b)/.6);
+    for(let j=1;j<steps;j++)line.push(a.clone().lerp(b,j/steps));
+    line.push(b);
   }
   const riseLimits: number[] = [];
   let previousSide = streetSide(line,0);
@@ -120,7 +191,7 @@ export function streetLine(lots: WaterfrontLot[], lane: number, junctions: numbe
     const ground = Math.max(landHeight(x,z),landHeight(x-side.x,z-side.y),landHeight(x+side.x,z+side.y));
     point.y = Math.max(.95,ground+.16);
     if (i>0) {
-      const previous = line[i-1]!, dz = z-previous.z;
+      const previous = line[i-1]!, dx = x-previous.x, dz = z-previous.z;
       const sx = side.x-previousSide.x, sz = side.y-previousSide.y;
       const run = Math.min(Math.hypot(dx,dz),Math.hypot(dx+sx,dz+sz),Math.hypot(dx-sx,dz-sz));
       riseLimits.push(run*maxStreetGrade);
@@ -145,9 +216,7 @@ export function neighborhoodPassages(lots:WaterfrontLot[],streets:T.Vector3[][])
     if(!neighbor)continue;
     const x=(132+(column+.5)*157+12-900)/12.5;
     const nearest=(line:T.Vector3[])=>{
-      const first=line[0]!,last=line.at(-1)!;
-      const index=Math.round((line.length-1)*(x-first.x)/(last.x-first.x));
-      return line[T.MathUtils.clamp(index,0,line.length-1)]!;
+      return line.reduce((best,p)=>Math.abs(p.x-x)<Math.abs(best.x-x)?p:best);
     };
     const above=nearest(streets[lane]!),below=nearest(streets[lane+1]!);
     if(Math.abs(above.x-x)>.5 || Math.abs(below.x-x)>.5)continue;
@@ -170,23 +239,25 @@ type RailObstacle={inverse:T.Matrix4;bounds:T.Box2};
 
 export function railClearance(lots:WaterfrontLot[]){
   const obstacles:RailObstacle[]=[];
+  const passages:RailObstacle[]=[];
+  const point=new T.Vector3();
+  function blocked(route:T.Vector3[]){
+    return passages.some(({inverse,bounds})=>route.some(p=>{
+      point.copy(p).applyMatrix4(inverse);
+      return point.x>bounds.min.x && point.x<bounds.max.x && point.z>bounds.min.y && point.z<bounds.max.y;
+    }));
+  }
   function opening(a:T.Vector3,b:T.Vector3,width:number){
     const center=a.clone().lerp(b,.5),delta=b.clone().sub(a);
     const frame=new T.Matrix4().makeRotationY(Math.atan2(delta.x,delta.z)).setPosition(center);
     const radius=Math.max(.22,Math.hypot(delta.x,delta.z)/2+.12);
     obstacles.push({inverse:frame.invert(),bounds:new T.Box2(new T.Vector2(-width/2,-radius),new T.Vector2(width/2,radius))});
   }
-  for(const {model,site,doors} of lots){
-    if(site.kind==='pines')continue;
-    model.updateMatrixWorld(true);
-    const inverse=model.matrixWorld.clone().invert(),bounds=new T.Box3();
-    model.traverse(node=>{
-      if(!(node instanceof T.Mesh))return;
-      if(!node.geometry.boundingBox)node.geometry.computeBoundingBox();
-      const frame=inverse.clone().multiply(node.matrixWorld);
-      bounds.union(node.geometry.boundingBox!.clone().applyMatrix4(frame));
-    });
-    obstacles.push({inverse,bounds:new T.Box2(new T.Vector2(bounds.min.x-.09,bounds.min.z-.09),new T.Vector2(bounds.max.x+.09,bounds.max.z+.09))});
+  for(const {model,footprint,doors} of lots){
+    if(footprint.isEmpty())continue;
+    const inverse=model.matrixWorld.clone().invert();
+    obstacles.push({inverse,bounds:footprint.clone().expandByScalar(.09)});
+    passages.push({inverse,bounds:footprint.clone().expandByVector(new T.Vector2(.61/model.scale.x,.61/model.scale.z))});
     for(const door of doors)opening(door.threshold,door.exit,1.04);
   }
   function sections(a:T.Vector3,b:T.Vector3){
@@ -210,7 +281,7 @@ export function railClearance(lots:WaterfrontLot[]){
     if(cursor<1)spans.push([cursor,1]);
     return spans;
   }
-  return {sections,opening};
+  return {sections,opening,blocked};
 }
 type RailClearance=ReturnType<typeof railClearance>;
 
@@ -341,7 +412,15 @@ export function doorRoute(exit: T.Vector3, street: T.Vector3[]) {
 
 export function connectDoors(shop: Workshop, group: T.Group, lot: WaterfrontLot, street: T.Vector3[],clearance?:RailClearance) {
   if (!lot.doors.length) return;
-  const {model,doors,gallery}=lot;
+  const {model,doors,gallery,site}=lot;
+  for (let i=0;i<(site.litAdditions??site.lights);i++) {
+    const {threshold,landing}=doors[i%doors.length]!;
+    const row=Math.floor(i/doors.length);
+    const edge=landing.clone().sub(threshold).setY(0).normalize();
+    const foot=threshold.clone().lerp(landing,row===2?.78:.32);
+    const side=row===1?.32:-.32;
+    shop.lantern(group,foot.x+edge.z*side,foot.y-.095,foot.z-edge.x*side,.92).name='Room lantern '+(i+1);
+  }
   for (const [i,door] of doors.entries()) {
     pavedRun(shop,group,door.threshold,door.landing,lot.site.kind==='wharf',.79,clearance);
     pavedRun(shop,group,door.landing,door.exit,false,.79,clearance);
@@ -382,10 +461,10 @@ export function streetFurniture(shop: Workshop, group: T.Group, line: T.Vector3[
 export function hillsidePassage(shop: Workshop, group: T.Group, a: T.Vector3, b: T.Vector3, bank:Bank,clearance?:RailClearance) {
   const length=horizontal(a,b);
   if (length<.10) return;
-  let route: T.Vector3[]=[];
-  for (const reach of [1.0,3,6,10,15]) {
-    const count=Math.ceil((length+reach*2)/.55);
-    route=Array.from({length:count+1},(_,i)=>{
+  let route:T.Vector3[]|undefined;
+  for (const reach of [0,1,-1,2,-2,3,-3,6,-6,10,-10,15,-15]) {
+    const count=Math.max(2,Math.ceil((length+Math.abs(reach)*2)/.55));
+    const candidate=Array.from({length:count+1},(_,i)=>{
       const t=i/count;
       const q=a.clone().lerp(b,t);
       const shift=-reach*Math.sin(Math.PI*t);
@@ -394,6 +473,8 @@ export function hillsidePassage(shop: Workshop, group: T.Group, a: T.Vector3, b:
       q.y=landHeight(q.x,q.z)+.20;
       return q;
     });
+    if(clearance?.blocked(candidate))continue;
+    route=candidate;
     route[0]=a.clone();route[count]=b.clone();
     for (let i=1;i<=count;i++) {
       const q=route[i]!,prev=route[i-1]!;
@@ -405,7 +486,10 @@ export function hillsidePassage(shop: Workshop, group: T.Group, a: T.Vector3, b:
     }
     if(route[0]!.y-a.y<.045 && route[count]!.y-b.y<.045) break;
   }
+  if(!route)return;
   route[0]=a;route[route.length-1]=b;
+  clearance?.opening(a,route[Math.min(3,route.length-1)]!,1.25);
+  clearance?.opening(b,route[Math.max(0,route.length-4)]!,1.25);
   for(let i=1;i<route.length;i++) pavedRun(shop,group,route[i-1]!,route[i]!,true,1.08,clearance);
   return route;
 }

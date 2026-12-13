@@ -741,7 +741,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         const junctions=Array.from(inlets,i=>edges.get(i)!);
         if(lane===archiveLane && archiveDoor)junctions.push(archiveDoor.x);
         if(crossing!==undefined&&lane===3&&neighbors.length)junctions.push(crossing-1.5,crossing+1.5);
-        return streetLine(neighbors,lane,junctions);
+        return streetLine(neighbors,lane,junctions,bankLots);
       });
       streetsByBank.set(bank,streets);
       walkways.push(...streets);
@@ -801,7 +801,6 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         yield;
         for(const q of line){mow(q.x,q.z,.78);reserved.mark(q.x,q.z,1.03);}
         draft.paths.add(streetDeck(shop,line));
-        streetFurniture(shop,cluster,line,clearance);
       }
       for(const [inlet,x] of edges) {
         const lanes=new Set(bankLots.filter(lot=>Math.floor(lot.site.x/1800)===inlet).map(lot=>laneOf(lot.site)));
@@ -813,6 +812,7 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         }
       }
       for(const {above,below} of neighborhoodPassages(bankLots,streets))connectLanes(above,below);
+      for(const line of streets)streetFurniture(shop,cluster,line,clearance);
     }
     if(founded!==undefined&&crossing===undefined){
       for(const bank of [0,1] as const){
@@ -859,33 +859,36 @@ export async function createHarbor(canvas:HTMLCanvasElement,onPage?:(id:string)=
         const room=next.rooms.get(savedPage);
         const floor=model.getObjectByName('Room floor '+room);
         const ledge=floor?.getObjectByName('Window ledge');
-        const lantern=model.getObjectByName('Room lantern '+(site.litAdditions??room));
+        const lantern=access.getObjectByName('Room lantern '+(site.litAdditions??room));
         const anchor=ledge??lantern;
         if(anchor){
           newRoomPosition=anchor.localToWorld(v(0,ledge ? .48 : 0,0));
           nextRoomTargets.set(savedPage,newRoomPosition);
         }
       }
+      cluster.add(access);
       if(newBuilding) {
-        cluster.add(access);
         const ground=Math.min(model.position.y-.65,...doors.map(door=>landHeight(door.exit.x,door.exit.z)));
         arrivalLot={model,site,box,ground};
       } else {
-        model.attach(access);
         cluster.add(model);
       }
     }
     for(const item of cluster.children)clearWalk(item);
     const grade=cutBuildingPlots(lots,reserved);
+    const paving=gardenClearance(1);
     const footprints=nextParcels.map(parcel=>parcel.box);
     for(const bank of [0,1] as const){
       yield* landscapeWaterfront(shop,gardens.plants,courts,next.neighborhoods,bank,(start-900)/12.5-80,(end-900)/12.5+80,
-        lots.filter(lot=>lot.site.bank===bank),streetsByBank.get(bank)??[],reserved,grade,footprints,draft.paths,cluster,draft.structures,mow,
+        lots.filter(lot=>lot.site.bank===bank),streetsByBank.get(bank)??[],reserved,grade,footprints,paving,draft.paths,cluster,draft.structures,mow,
         key => {const detail = next.details?.streets.get(key); return detail && furniture.build(shop,detail);});
     }
     const nextHomes=next.homes??[];
     const applyRoutes=yield* residents.prepareRoutes(nextHomes,lots,streetsByBank,fronts,walkways);
-    const townGrade=(x:number,z:number,height:number)=>grade(x,z,monuments.grade(x,z,height));
+    const townGrade=(x:number,z:number,height:number)=>{
+      const surface=grade(x,z,monuments.grade(x,z,height));
+      return paving.has(x,z)?surface-.36:surface;
+    };
     let grading=sameRange?valley.prepareGrading(townGrade,monuments.exposure):undefined;
     const applyGrading=grading?yield* grading:undefined;
     yield;

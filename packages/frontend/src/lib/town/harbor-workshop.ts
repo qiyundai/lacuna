@@ -50,9 +50,28 @@ export async function harborWorkshop(breezeTime={value:0},snowCover={value:0}){
     materials[name as Skin]=new T.MeshStandardMaterial({color,roughness:name==='glass'?.28:.78,metalness:name==='copper'?.35:0});
   }
   materials.pebble=new T.MeshStandardMaterial({color:'#a79c91',roughness:.89,vertexColors:true});
-  for(const [key,color] of [['court','#e5d7be'],['gardenEarth','#9fce87']] as const){
+  for(const [key,color] of [['court','#fff4dc'],['gardenEarth','#afd997']] as const){
     materials[key]=new T.MeshStandardMaterial({map:key==='gardenEarth'?materials.heath.map:materials.paving.map,color,roughness:.98});
   }
+  materials.court.color.multiplyScalar(1.3);
+  materials.court.onBeforeCompile=shader=>{
+    shader.uniforms.lawnMap={value:materials.gardenEarth.map};
+    shader.uniforms.lawnTint={value:materials.gardenEarth.color};
+    shader.vertexShader='attribute float paving; varying float pavement;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\n pavement=paving;');
+    shader.fragmentShader='uniform sampler2D lawnMap; uniform vec3 lawnTint; varying float pavement;\n'+shader.fragmentShader.replace('#include <map_fragment>', `
+      #include <map_fragment>
+      vec2 course=vMapUv*vec2(2.6,4.5);
+      float detail=1.-smoothstep(.12,.65,max(fwidth(course.x),fwidth(course.y)));
+      course.x+=.5*mod(floor(course.y),2.);
+      vec2 joint=abs(fract(course)-.5);
+      float edge=smoothstep(.42,.5,max(joint.x,joint.y));
+      float tone=fract(dot(floor(course),vec2(.379,.613)));
+      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*(.90+.19*tone-.32*edge),detail);
+      vec3 turf=texture2D(lawnMap,vMapUv).rgb*lawnTint;
+      diffuseColor.rgb=mix(turf,diffuseColor.rgb,smoothstep(.32,.72,pavement));
+    `);
+  };
   materials.bark.color.set('#87735a');
   materials.gravel=new T.MeshStandardMaterial({color:'#b7a692',roughness:.97});
   for(const key of ['needle','leaf'] as const){
@@ -198,11 +217,7 @@ export async function harborWorkshop(breezeTime={value:0},snowCover={value:0}){
       for(let i=0;i<6;i++)tree(g,Math.sin(i*2.4)*w*.33,0,Math.cos(i*2.4)*2,3.1+i%3,seed+i);
     }else{
       g.add(buildings.build(k, seed, w,s.lights,s.district,s.elevation));
-      if (k === 'terraces' || k === 'crescent' || k === 'glasshouse' || k === 'houses') {
-        tree(g,w*.46,0,-2.04,2.36+(seed%10)*.09,seed);
-      }
     }
-    for(let i=0;i<(s.litAdditions??s.lights);i++)lantern(g,-w*.36+i*1.9,.1,2.5).name='Room lantern '+(i+1);
     g.traverse(part=>{
       if(!(part instanceof T.Mesh))return;
       if(part.material instanceof T.MeshBasicMaterial || part.material===materials.lamp)
